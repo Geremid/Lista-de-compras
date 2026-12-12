@@ -98,6 +98,8 @@ export function WorkerScreen({ area, onLogout }: { area: Area; onLogout: () => v
       const event = JSON.parse(e.data) as { type: string; area?: Area };
       if (event.type === 'catalog.changed') loadCatalog();
       if (event.type === 'contribution.created' && event.area === area) loadMine();
+      // El dueño confirmó o restauró: cambia el estado de "Últimos pedidos".
+      if (event.type === 'contributions.changed') loadMine();
     };
     const offline = () => setOnline(false);
     window.addEventListener('offline', offline);

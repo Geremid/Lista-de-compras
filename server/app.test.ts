@@ -11,7 +11,7 @@ let base: string;
 const db = openDb(':memory:');
 
 before(async () => {
-  const { app } = createApp(db, { accessCodes: { cocina: 'c-123', sala: 's-456' } });
+  const { app } = createApp(db, { accessCodes: { cocina: 'c-123', sala: 's-456', dueno: 'd-789' } });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

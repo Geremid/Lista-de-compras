@@ -17,7 +17,11 @@ function code(name: string, devDefault: string): string {
 
 const db = openDb(dbPath);
 const { app } = createApp(db, {
-  accessCodes: { cocina: code('CODIGO_COCINA', '1111'), sala: code('CODIGO_SALA', '2222') },
+  accessCodes: {
+    cocina: code('CODIGO_COCINA', '1111'),
+    sala: code('CODIGO_SALA', '2222'),
+    dueno: code('CODIGO_DUENO', '9999'),
+  },
 });
 
 // En producción el mismo servidor entrega la web compilada.

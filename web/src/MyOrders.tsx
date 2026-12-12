@@ -1,14 +1,6 @@
 import { formatQty, type Area, type Contribution } from './api.ts';
 import { AREA_LABEL } from './areas.ts';
-
-const time = new Intl.DateTimeFormat('es-PE', { hour: '2-digit', minute: '2-digit' });
-const day = new Intl.DateTimeFormat('es-PE', { weekday: 'short', day: 'numeric', month: 'short' });
-
-function when(iso: string): string {
-  const d = new Date(iso);
-  const today = new Date().toDateString() === d.toDateString();
-  return today ? time.format(d) : `${day.format(d)} · ${time.format(d)}`;
-}
+import { when } from './format.ts';
 
 export function MyOrders({ area, contributions }: { area: Area; contributions: Contribution[] | null }) {
   return (
@@ -31,7 +23,9 @@ export function MyOrders({ area, contributions }: { area: Area; contributions: C
               <div className="order__meta">
                 <span className={c.supplierName ? '' : 'order__unassigned'}>{c.supplierName ?? 'Por asignar'}</span>
                 <span>{when(c.createdAt)}</span>
-                <span className={`pill pill--${c.status}`}>{c.status === 'pending' ? 'Pendiente' : 'Comprado'}</span>
+                <span className={`pill pill--${c.status}`}>
+                  {c.status === 'completed' ? 'Comprado' : c.restored ? 'Pendiente · no llegó' : 'Pendiente'}
+                </span>
               </div>
             </li>
           ))}

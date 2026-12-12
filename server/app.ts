@@ -1,29 +1,17 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { AREAS, UNITS, transaction, type Area, type Db } from './db.ts';
+import { ROLES, UNITS, transaction, type Area, type Db, type Role } from './db.ts';
+import { HttpError, requireRole, roleOf, type Authed, type LiveEvent } from './http.ts';
 import { displayName, normalizeName, parseQuantityMilli } from './normalize.ts';
+import { ownerRoutes } from './owner.ts';
 
 export interface AppConfig {
-  /** Código de acceso por área, desde variables de entorno. */
-  accessCodes: Record<Area, string>;
-}
-
-type Role = Area; // El rol "dueno" llega en el siguiente PR.
-
-interface Authed extends Request {
-  role: Role;
+  /** Código de acceso por rol, desde variables de entorno. */
+  accessCodes: Record<Role, string>;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 function sameCode(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -41,28 +29,30 @@ interface ContributionRow {
   supplierId: string | null;
   supplierName: string | null;
   status: 'pending' | 'completed';
+  restored: number;
   createdAt: string;
 }
 
 const CONTRIBUTION_SELECT = `
   SELECT c.id, c.area, c.product_id AS productId, p.name AS productName, c.unit,
          c.quantity_milli AS quantityMilli, c.supplier_id AS supplierId, s.name AS supplierName,
-         c.status, c.created_at AS createdAt
+         c.status, c.restored_from_item IS NOT NULL AS restored, c.created_at AS createdAt
   FROM contributions c
   JOIN products p ON p.id = c.product_id
   LEFT JOIN suppliers s ON s.id = c.supplier_id`;
 
 function toApi(row: ContributionRow) {
-  const { quantityMilli, ...rest } = row;
-  return { ...rest, quantity: quantityMilli / 1000 };
+  const { quantityMilli, restored, ...rest } = row;
+  return { ...rest, restored: Boolean(restored), quantity: quantityMilli / 1000 };
 }
 
 export function createApp(db: Db, config: AppConfig) {
   const app = express();
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
+  const emit = (event: LiveEvent) => bus.emit('event', event);
 
-  app.use(express.json({ limit: '10kb' }));
+  app.use(express.json({ limit: '20kb' }));
 
   const findSession = db.prepare('SELECT role FROM sessions WHERE token = ?');
 
@@ -75,28 +65,29 @@ export function createApp(db: Db, config: AppConfig) {
     next();
   }
 
-  // ---- Sesión por área ----------------------------------------------------
+  // ---- Sesión -------------------------------------------------------------
   app.post('/api/session', (req, res) => {
-    const { area, code } = req.body ?? {};
-    if (!AREAS.includes(area)) throw new HttpError(400, 'Área no válida.');
-    if (typeof code !== 'string' || !sameCode(code, config.accessCodes[area as Area])) {
+    const { code } = req.body ?? {};
+    const role = req.body?.role ?? req.body?.area; // "area" se mantiene por compatibilidad
+    if (!ROLES.includes(role)) throw new HttpError(400, 'Acceso no válido.');
+    if (typeof code !== 'string' || !sameCode(code, config.accessCodes[role as Role])) {
       throw new HttpError(401, 'Código incorrecto.');
     }
     const token = randomBytes(24).toString('base64url');
     db.prepare('INSERT INTO sessions (token, role, created_at) VALUES (?, ?, ?)').run(
       token,
-      area,
+      role,
       new Date().toISOString(),
     );
-    res.status(201).json({ token, role: area });
+    res.status(201).json({ token, role });
   });
 
   app.get('/api/session', auth, (req, res) => {
-    res.json({ role: (req as Authed).role });
+    res.json({ role: roleOf(req) });
   });
 
-  // ---- Catálogo (lectura) -------------------------------------------------
-  app.get('/api/catalog', auth, (_req, res) => {
+  // ---- Catálogo (lectura para todos) -------------------------------------
+  app.get('/api/catalog', auth, (req, res) => {
     const products = db
       .prepare(
         `SELECT p.id, p.name, p.supplier_id AS supplierId, s.name AS supplierName, p.default_unit AS defaultUnit
@@ -104,14 +95,18 @@ export function createApp(db: Db, config: AppConfig) {
          ORDER BY p.name COLLATE NOCASE`,
       )
       .all();
-    res.json({ units: UNITS, products });
+    // Los teléfonos solo los ve el dueño.
+    const cols = roleOf(req) === 'dueno' ? 'id, name, phone' : 'id, name';
+    const suppliers = db.prepare(`SELECT ${cols} FROM suppliers ORDER BY name COLLATE NOCASE`).all();
+    res.json({ units: UNITS, products, suppliers });
   });
 
-  // ---- Aportes ------------------------------------------------------------
+  // ---- Aportes de Cocina y Sala -------------------------------------------
   const getContribution = db.prepare(`${CONTRIBUTION_SELECT} WHERE c.id = ?`);
+  const workers = requireRole('cocina', 'sala');
 
-  app.post('/api/contributions', auth, (req, res) => {
-    const area = (req as Authed).role;
+  app.post('/api/contributions', auth, workers, (req, res) => {
+    const area = roleOf(req) as Area;
     const { id, productId, productName, unit, quantity } = req.body ?? {};
 
     if (typeof id !== 'string' || !UUID_RE.test(id)) throw new HttpError(400, 'Falta el identificador del envío.');
@@ -119,6 +114,7 @@ export function createApp(db: Db, config: AppConfig) {
     if (quantityMilli === null) throw new HttpError(400, 'La cantidad debe ser un número mayor que cero.');
     if (!UNITS.includes(unit)) throw new HttpError(400, 'Unidad no válida.');
 
+    let catalogChanged = false;
     const result = transaction(db, () => {
       // Reintento del mismo envío: devolver lo ya guardado sin duplicar.
       const existing = getContribution.get(id) as unknown as ContributionRow | undefined;
@@ -151,7 +147,7 @@ export function createApp(db: Db, config: AppConfig) {
             new Date().toISOString(),
           );
           product = { id: newId, supplier_id: null };
-          bus.emit('event', { type: 'catalog.changed' });
+          catalogChanged = true;
         }
       }
 
@@ -162,17 +158,21 @@ export function createApp(db: Db, config: AppConfig) {
       return { row: getContribution.get(id) as unknown as ContributionRow, created: true };
     });
 
-    if (result.created) bus.emit('event', { type: 'contribution.created', area });
+    // Se avisa solo después del COMMIT, para que nadie lea un dato a medio guardar.
+    if (catalogChanged) emit({ type: 'catalog.changed' });
+    if (result.created) emit({ type: 'contribution.created', area });
     res.status(result.created ? 201 : 200).json({ contribution: toApi(result.row), duplicate: !result.created });
   });
 
-  app.get('/api/contributions/mine', auth, (req, res) => {
-    const area = (req as Authed).role;
+  app.get('/api/contributions/mine', auth, workers, (req, res) => {
     const rows = db
       .prepare(`${CONTRIBUTION_SELECT} WHERE c.area = ? ORDER BY c.created_at DESC LIMIT 30`)
-      .all(area) as unknown as ContributionRow[];
+      .all(roleOf(req)) as unknown as ContributionRow[];
     res.json({ contributions: rows.map(toApi) });
   });
+
+  // ---- Panel del dueño ----------------------------------------------------
+  ownerRoutes(app, db, { auth, emit });
 
   // ---- Tiempo real (Server-Sent Events) ----------------------------------
   app.get('/api/events', auth, (req, res) => {
@@ -183,7 +183,7 @@ export function createApp(db: Db, config: AppConfig) {
     });
     res.flushHeaders();
     res.write('retry: 3000\n\n');
-    const send = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+    const send = (event: LiveEvent) => res.write(`data: ${JSON.stringify(event)}\n\n`);
     const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
     bus.on('event', send);
     req.on('close', () => {
