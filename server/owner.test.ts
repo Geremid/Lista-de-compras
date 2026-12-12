@@ -11,7 +11,8 @@ import { createApp } from './app.ts';
 import { openDb, type Db } from './db.ts';
 
 // Pruebas de aceptación de DESARROLLO.md. Cada prueba arranca con una base limpia.
-const codes = { cocina: 'c', sala: 's', dueno: 'd' } as const;
+// Cocina y Sala entran sin contraseña; el panel usa la suya.
+const codes = { cocina: '', sala: '', dueno: '000' } as const;
 let db: Db;
 let server: Server;
 let base: string;
@@ -29,7 +30,7 @@ async function api(path: string, init: { method?: string; body?: unknown; token?
 beforeEach(async () => {
   server?.close();
   db = openDb(':memory:');
-  const { app } = createApp(db, { accessCodes: { ...codes } });
+  const { app } = createApp(db, { ownerCode: codes.dueno });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

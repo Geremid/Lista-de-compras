@@ -1,67 +1,67 @@
 import { useState, type FormEvent } from 'react';
-import { api, type Role } from './api.ts';
-import { ROLE_LABEL } from './areas.ts';
+import { api, type Area, type Role } from './api.ts';
+import { AREA_LABEL } from './areas.ts';
 
 export function Login({ onLogin }: { onLogin: (token: string, role: Role) => void }) {
-  const [role, setRole] = useState<Role | null>(null);
+  const [showPanel, setShowPanel] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<Role | null>(null);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!role) return;
-    setBusy(true);
+  async function enter(role: Role, password = '') {
+    setBusy(role);
     setError('');
     try {
-      const { token } = await api.login(role, code);
+      const { token } = await api.login(role, password);
       onLogin(token, role);
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
-  const choose = (r: Role) => {
-    setRole(r);
-    setError('');
-    setCode('');
-  };
+  function submitPanel(e: FormEvent) {
+    e.preventDefault();
+    void enter('dueno', code);
+  }
 
   return (
     <main className="login">
       <h1 className="login__title">Pedidos de compra</h1>
       <p className="login__hint">¿Desde dónde pides?</p>
 
-      <div className="area-picker" role="radiogroup" aria-label="Acceso">
-        {(['cocina', 'sala'] as const).map((a) => (
+      <div className="area-picker">
+        {(['cocina', 'sala'] as Area[]).map((a) => (
           <button
             key={a}
             type="button"
-            role="radio"
-            aria-checked={role === a}
             className={`area-card area-card--${a}`}
-            onClick={() => choose(a)}
+            disabled={busy !== null}
+            onClick={() => void enter(a)}
           >
-            {ROLE_LABEL[a]}
+            {busy === a ? 'Entrando…' : AREA_LABEL[a]}
           </button>
         ))}
         <button
           type="button"
-          role="radio"
-          aria-checked={role === 'dueno'}
+          aria-expanded={showPanel}
+          aria-pressed={showPanel}
           className="area-card area-card--dueno"
-          onClick={() => choose('dueno')}
+          onClick={() => {
+            setShowPanel((v) => !v);
+            setError('');
+            setCode('');
+          }}
         >
-          Dueño · Panel de compras
+          Panel de Compras
         </button>
       </div>
 
-      {role && (
-        <form className="login__form" onSubmit={submit}>
+      {showPanel && (
+        <form className="login__form" onSubmit={submitPanel}>
           <label className="field">
-            <span className="field__label">Código de {ROLE_LABEL[role]}</span>
+            <span className="field__label">Contraseña del Panel de Compras</span>
             <input
               className="input"
               type="password"
@@ -72,11 +72,16 @@ export function Login({ onLogin }: { onLogin: (token: string, role: Role) => voi
               onChange={(e) => setCode(e.target.value)}
             />
           </label>
-          {error && <p className="msg msg--error">{error}</p>}
-          <button className={`btn btn--primary btn--${role}`} disabled={!code || busy}>
-            {busy ? 'Ingresando…' : 'Ingresar'}
+          <button className="btn btn--primary btn--dueno" disabled={!code || busy !== null}>
+            {busy === 'dueno' ? 'Ingresando…' : 'Ingresar'}
           </button>
         </form>
+      )}
+
+      {error && (
+        <p className="msg msg--error" role="alert">
+          {error}
+        </p>
       )}
     </main>
   );

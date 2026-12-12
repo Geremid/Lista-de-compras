@@ -7,8 +7,8 @@ import { displayName, normalizeName, parseQuantityMilli } from './normalize.ts';
 import { ownerRoutes } from './owner.ts';
 
 export interface AppConfig {
-  /** Código de acceso por rol, desde variables de entorno. */
-  accessCodes: Record<Role, string>;
+  /** Contraseña del Panel de Compras (rol dueño). Cocina y Sala entran sin contraseña. */
+  ownerCode: string;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,8 +70,10 @@ export function createApp(db: Db, config: AppConfig) {
     const { code } = req.body ?? {};
     const role = req.body?.role ?? req.body?.area; // "area" se mantiene por compatibilidad
     if (!ROLES.includes(role)) throw new HttpError(400, 'Acceso no válido.');
-    if (typeof code !== 'string' || !sameCode(code, config.accessCodes[role as Role])) {
-      throw new HttpError(401, 'Código incorrecto.');
+    // Cocina y Sala son accesos abiertos: su sesión solo permite registrar pedidos de su área.
+    // Confirmar, restaurar y editar el catálogo siguen reservados al Panel de Compras.
+    if (role === 'dueno' && (typeof code !== 'string' || !sameCode(code, config.ownerCode))) {
+      throw new HttpError(401, 'Contraseña incorrecta.');
     }
     const token = randomBytes(24).toString('base64url');
     db.prepare('INSERT INTO sessions (token, role, created_at) VALUES (?, ?, ?)').run(

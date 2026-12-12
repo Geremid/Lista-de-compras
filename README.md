@@ -42,11 +42,12 @@ npm run dev
 
 - Web: http://localhost:5173 — API: http://localhost:3001
 - Desde un celular en la misma red Wi‑Fi, abre la dirección "Network" que imprime Vite (ej. `http://192.168.1.20:5173`).
-- Códigos de desarrollo si no hay `.env`: Cocina `1111`, Sala `2222`, Dueño `9999`.
+- **Cocina** y **Sala** entran con un toque, sin contraseña. Solo pueden registrar pedidos de su área.
+- **Panel de Compras** pide contraseña: `000` (se cambia con `CODIGO_PANEL` en `.env`).
 - La base se actualiza sola al arrancar (migraciones versionadas); los pedidos existentes se conservan.
 - El catálogo inicial (Señora Tomasa y Mudito) se carga solo al arrancar; `npm run seed` lo repite sin duplicar.
 
-Producción en una sola máquina: `npm run build` y luego `npm start` (la API entrega la web compilada en http://localhost:3001). Con `NODE_ENV=production` los códigos son obligatorios.
+Producción en una sola máquina: `npm run build` y luego `npm start` (la API entrega la web compilada en http://localhost:3001).
 
 ## Pruebas
 
@@ -61,8 +62,8 @@ Las pruebas de la API cubren todos los casos de aceptación de `DESARROLLO.md` (
 
 Cada navegador guarda una sola sesión por dirección, así que usa dos ventanas distintas:
 
-1. Ventana normal en http://localhost:5173 → **Dueño** (`9999`).
-2. Ventana privada (o el celular) → **Cocina** (`1111`) o **Sala** (`2222`).
+1. Ventana normal en http://localhost:5173 → **Panel de Compras** (`000`).
+2. Ventana privada (o el celular) → **Cocina** o **Sala**.
 3. Agrega pedidos desde Cocina/Sala: aparecen en Pendientes del dueño sin recargar.
 
 Para una segunda instancia con su propia base (sin tocar tus datos):

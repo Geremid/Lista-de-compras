@@ -46,10 +46,11 @@ button:disabled { cursor: not-allowed; }
 }
 .area-card--cocina { color: var(--cocina); }
 .area-card--sala { color: var(--sala); }
+.area-card:disabled { opacity: 0.7; }
 .area-card--cocina[aria-checked='true'] { border-color: var(--cocina); background: var(--cocina-soft); }
 .area-card--sala[aria-checked='true'] { border-color: var(--sala); background: var(--sala-soft); }
 .area-card--dueno { grid-column: 1 / -1; padding: 16px 12px; font-size: 1rem; color: var(--dueno); }
-.area-card--dueno[aria-checked='true'] { border-color: var(--dueno); background: var(--dueno-soft); }
+.area-card--dueno[aria-pressed='true'] { border-color: var(--dueno); background: var(--dueno-soft); }
 .login__form { display: grid; gap: 14px; }
 
 /* ---- Pantalla del trabajador --------------------------------------- */
