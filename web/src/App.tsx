@@ -5,6 +5,7 @@ import { WorkerScreen } from './WorkerScreen.tsx';
 import { OwnerScreen } from './owner/OwnerScreen.tsx';
 
 const ROLE_KEY = 'pedidos.role';
+const TOKEN_KEY = 'pedidos.token';
 
 export function App() {
   const [role, setRole] = useState<Role | null>(null);
@@ -21,6 +22,24 @@ export function App() {
         else setRole((localStorage.getItem(ROLE_KEY) as Role | null) ?? null);
       })
       .finally(() => setChecking(false));
+  }, []);
+
+  // Todas las pestañas de una misma dirección comparten la sesión guardada. Si otra
+  // pestaña entra con otro acceso o sale, esta se actualiza para no mostrar un rol
+  // distinto al que realmente usa.
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key !== TOKEN_KEY && e.key !== null) return;
+      if (!session.token) return setRole(null);
+      api
+        .me()
+        .then((r) => setRole(r.role))
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 401) setRole(null);
+        });
+    }
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, []);
 
   function handleLogin(token: string, r: Role) {
