@@ -71,7 +71,7 @@ export function ProductPicker({ products, value, disabled, onChange }: Props) {
         id="product-search"
         className="input"
         type="search"
-        placeholder="Buscar: jamón, wantan…"
+        placeholder="Escribe o busca un producto…"
         autoComplete="off"
         disabled={disabled}
         value={query}
@@ -107,6 +107,9 @@ export function ProductPicker({ products, value, disabled, onChange }: Props) {
           </li>
         )}
         {q && matches.length === 0 && !canCreate && <li className="suggestions__empty">Escribe al menos 2 letras.</li>}
+        {!q && products.length === 0 && (
+          <li className="suggestions__empty">Escribe lo que necesitas. La primera vez se guarda como producto nuevo.</li>
+        )}
       </ul>
     </div>
   );

@@ -21,11 +21,12 @@ interface Draft {
   product: Picked | null;
   quantity: string;
   unit: string;
+  urgent: boolean;
 }
 
 type SendState = 'idle' | 'sending' | 'failed';
 
-const emptyDraft = (): Draft => ({ id: uuid(), product: null, quantity: '', unit: '' });
+const emptyDraft = (): Draft => ({ id: uuid(), product: null, quantity: '', unit: '', urgent: false });
 const pendingKey = (area: Area) => `pedidos.pendiente.${area}`;
 const UNIT_MEMORY_KEY = 'pedidos.unidades';
 
@@ -98,6 +99,8 @@ export function WorkerScreen({ area, onLogout }: { area: Area; onLogout: () => v
       const event = JSON.parse(e.data) as { type: string; area?: Area };
       if (event.type === 'catalog.changed') loadCatalog();
       if (event.type === 'contribution.created' && event.area === area) loadMine();
+      // El dueño confirmó o restauró: cambia el estado de "Últimos pedidos".
+      if (event.type === 'contributions.changed') loadMine();
     };
     const offline = () => setOnline(false);
     window.addEventListener('offline', offline);
@@ -128,10 +131,14 @@ export function WorkerScreen({ area, onLogout }: { area: Area; onLogout: () => v
           ...(d.product.id ? { productId: d.product.id } : { productName: d.product.name }),
           quantity: d.quantity,
           unit: d.unit,
+          // Un pendiente guardado por una versión anterior no tiene la marca.
+          urgent: d.urgent ?? false,
         });
         localStorage.removeItem(pendingKey(area));
         rememberUnit(d.product, d.unit);
-        setToast(`Guardado: ${contribution.productName} · ${formatQty(contribution.quantity)} ${contribution.unit}`);
+        setToast(
+          `Guardado${contribution.urgent ? ' como urgente' : ''}: ${contribution.productName} · ${formatQty(contribution.quantity)} ${contribution.unit}`,
+        );
         setDraft(emptyDraft());
         setSendState('idle');
         loadMine();
@@ -244,6 +251,19 @@ export function WorkerScreen({ area, onLogout }: { area: Area; onLogout: () => v
               ))}
             </div>
           </fieldset>
+
+          <label className={`urgent-toggle ${draft.urgent ? 'urgent-toggle--on' : ''}`}>
+            <input
+              type="checkbox"
+              checked={draft.urgent ?? false}
+              disabled={locked}
+              onChange={(e) => setDraft((d) => ({ ...d, urgent: e.target.checked }))}
+            />
+            <span className="urgent-toggle__text">
+              <strong>Urgente</strong>
+              <span>Aparece primero en el Panel de Compras</span>
+            </span>
+          </label>
 
           {error && (
             <p className="msg msg--error" role="alert">

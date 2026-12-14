@@ -4,14 +4,16 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from './app.ts';
-import { openDb, seed } from './db.ts';
+import { openDb } from './db.ts';
+import { addExampleProducts } from './test-fixtures.ts';
 
 let server: Server;
 let base: string;
 const db = openDb(':memory:');
+addExampleProducts(db);
 
 before(async () => {
-  const { app } = createApp(db, { accessCodes: { cocina: 'c-123', sala: 's-456' } });
+  const { app } = createApp(db, { ownerCode: '000' });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -30,16 +32,31 @@ async function api(path: string, init: { method?: string; body?: unknown; token?
   return { status: res.status, body: (await res.json()) as any };
 }
 
-async function login(area: 'cocina' | 'sala', code: string) {
-  const { status, body } = await api('/api/session', { body: { area, code } });
+async function login(area: 'cocina' | 'sala') {
+  const { status, body } = await api('/api/session', { body: { role: area } });
   assert.equal(status, 201);
   return body.token as string;
 }
 
-describe('sesión por área', () => {
-  test('rechaza un código incorrecto', async () => {
-    const { status } = await api('/api/session', { body: { area: 'cocina', code: 's-456' } });
-    assert.equal(status, 401);
+describe('accesos', () => {
+  test('Cocina y Sala entran sin contraseña', async () => {
+    for (const role of ['cocina', 'sala']) {
+      const { status, body } = await api('/api/session', { body: { role } });
+      assert.equal(status, 201);
+      assert.equal(body.role, role);
+    }
+  });
+
+  test('el Panel de Compras exige su contraseña', async () => {
+    assert.equal((await api('/api/session', { body: { role: 'dueno' } })).status, 401);
+    assert.equal((await api('/api/session', { body: { role: 'dueno', code: '0000' } })).status, 401);
+    const ok = await api('/api/session', { body: { role: 'dueno', code: '000' } });
+    assert.equal(ok.status, 201);
+    assert.equal(ok.body.role, 'dueno');
+  });
+
+  test('rechaza un acceso inexistente', async () => {
+    assert.equal((await api('/api/session', { body: { role: 'admin' } })).status, 400);
   });
 
   test('exige sesión para leer el catálogo', async () => {
@@ -48,21 +65,24 @@ describe('sesión por área', () => {
 });
 
 describe('catálogo inicial', () => {
-  test('carga los 5 productos con su proveedor y es repetible', async () => {
-    seed(db); // segunda carga: no duplica
-    const token = await login('cocina', 'c-123');
+  test('una base nueva empieza sin lugares de compra ni productos', () => {
+    const fresh = openDb(':memory:');
+    const count = (t: string) => (fresh.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+    assert.equal(count('suppliers'), 0);
+    assert.equal(count('products'), 0);
+    fresh.close();
+  });
+
+  test('las unidades llegan con el catálogo', async () => {
+    const token = await login('cocina');
     const { body } = await api('/api/catalog', { token });
-    const bySupplier = (name: string) =>
-      body.products.filter((p: any) => p.supplierName === name).map((p: any) => p.name).sort();
-    assert.deepEqual(bySupplier('Señora Tomasa'), ['Holantao', 'Wantan']);
-    assert.deepEqual(bySupplier('Mudito'), ['Aceituna', 'Chifle', 'Jamón']);
     assert.ok(body.units.includes('kg'));
   });
 });
 
 describe('agregar aportes', () => {
   test('Cocina agrega holantao: queda pendiente, con su área y proveedor', async () => {
-    const token = await login('cocina', 'c-123');
+    const token = await login('cocina');
     const { status, body } = await api('/api/contributions', {
       token,
       body: { id: randomUUID(), productId: 'prod-holantao', quantity: '1,5', unit: 'kg', area: 'sala' },
@@ -75,7 +95,7 @@ describe('agregar aportes', () => {
   });
 
   test('un reintento con el mismo id guarda un único aporte', async () => {
-    const token = await login('sala', 's-456');
+    const token = await login('sala');
     const payload = { id: randomUUID(), productId: 'prod-aceituna', quantity: 2, unit: 'bolsa' };
     const first = await api('/api/contributions', { token, body: payload });
     const retry = await api('/api/contributions', { token, body: payload });
@@ -87,7 +107,7 @@ describe('agregar aportes', () => {
   });
 
   test('el mismo id con otros datos es un conflicto', async () => {
-    const token = await login('sala', 's-456');
+    const token = await login('sala');
     const id = randomUUID();
     await api('/api/contributions', { token, body: { id, productId: 'prod-jamon', quantity: 1, unit: 'kg' } });
     const { status } = await api('/api/contributions', {
@@ -98,7 +118,7 @@ describe('agregar aportes', () => {
   });
 
   test('producto nuevo queda sin proveedor y no se duplica por tildes o mayúsculas', async () => {
-    const token = await login('cocina', 'c-123');
+    const token = await login('cocina');
     const a = await api('/api/contributions', {
       token,
       body: { id: randomUUID(), productName: '  limón ', quantity: 2, unit: 'kg' },
@@ -114,7 +134,7 @@ describe('agregar aportes', () => {
   });
 
   test('valida cantidad, unidad e id', async () => {
-    const token = await login('cocina', 'c-123');
+    const token = await login('cocina');
     const ok = { id: randomUUID(), productId: 'prod-wantan', quantity: 1, unit: 'paquete' };
     for (const bad of [
       { ...ok, quantity: 0 },
@@ -129,7 +149,7 @@ describe('agregar aportes', () => {
   });
 
   test('cada área solo ve sus propios aportes', async () => {
-    const sala = await login('sala', 's-456');
+    const sala = await login('sala');
     const { body } = await api('/api/contributions/mine', { token: sala });
     assert.ok(body.contributions.length > 0);
     assert.ok(body.contributions.every((c: any) => c.area === 'sala'));

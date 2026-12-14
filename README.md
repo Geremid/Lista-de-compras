@@ -19,7 +19,7 @@ Lineamientos para implementar la primera versión con Codex.
 | Entrega | Contenido | Estado |
 |---|---|---|
 | v0.1 · Vista del trabajador | Ingreso por área (Cocina / Sala), búsqueda en el catálogo, producto nuevo "Por asignar", cantidad decimal + unidad, Agregar con confirmación del servidor, reintento sin duplicados, lista de últimos pedidos en vivo | ✅ |
-| v0.2 · Panel del dueño | Pendientes por proveedor con suma de aportes, confirmación, Últimos completados, restauración, catálogo editable | Pendiente |
+| v0.2 · Panel del dueño | Pendientes por proveedor con suma de aportes y detalle por área, Por asignar, checklist con confirmación verificada en el servidor, Últimos completados, No llegó · Restaurar (una sola vez), catálogo editable con teléfono y botón Llamar. Pedidos **urgentes**: Cocina y Sala los marcan y aparecen primero en el panel | ✅ |
 
 ## Stack
 
@@ -42,10 +42,13 @@ npm run dev
 
 - Web: http://localhost:5173 — API: http://localhost:3001
 - Desde un celular en la misma red Wi‑Fi, abre la dirección "Network" que imprime Vite (ej. `http://192.168.1.20:5173`).
-- Códigos de desarrollo si no hay `.env`: Cocina `1111`, Sala `2222`.
-- El catálogo inicial (Señora Tomasa y Mudito) se carga solo al arrancar; `npm run seed` lo repite sin duplicar.
+- **Cocina** y **Sala** entran con un toque, sin contraseña. Solo pueden registrar pedidos de su área.
+- **Panel de Compras** pide contraseña: `000` (se cambia con `CODIGO_PANEL` en `.env`).
+- La base se actualiza sola al arrancar (migraciones versionadas); los pedidos existentes se conservan.
+- El catálogo empieza **sin productos**: cada producto se crea la primera vez que Cocina o Sala lo pide, y el Panel de Compras le asigna su lugar de compra (queda recordado). Los lugares de compra se agregan desde **Catálogo** en el Panel de Compras; la app empieza sin ninguno.
+- Para empezar de cero: `npm.cmd run limpiar`. Guarda un respaldo en `data/respaldo-<fecha>.db` y borra pedidos, compras y productos; conserva los lugares de compra.
 
-Producción en una sola máquina: `npm run build` y luego `npm start` (la API entrega la web compilada en http://localhost:3001). Con `NODE_ENV=production` los códigos son obligatorios.
+Producción en una sola máquina: `npm run build` y luego `npm start` (la API entrega la web compilada en http://localhost:3001).
 
 ## Pruebas
 
@@ -54,4 +57,20 @@ npm test          # pruebas de la API (node:test)
 npm run typecheck # tipos de web y servidor
 ```
 
-Prueba manual con dos sesiones: abre una ventana normal como **Cocina** y otra privada como **Sala**; cada una ve solo sus pedidos y el área queda fija en la barra superior.
+Las pruebas de la API cubren todos los casos de aceptación de `DESARROLLO.md` (`server/owner.test.ts`).
+
+### Prueba manual con dos sesiones
+
+Cada navegador guarda una sola sesión por dirección, así que usa dos ventanas distintas:
+
+1. Ventana normal en http://localhost:5173 → **Panel de Compras** (`000`).
+2. Ventana privada (o el celular) → **Cocina** o **Sala**.
+3. Agrega pedidos desde Cocina/Sala: aparecen en Pendientes del dueño sin recargar.
+
+Para una segunda instancia con su propia base (sin tocar tus datos):
+
+```powershell
+$env:WEB_PORT=5174; $env:API_PORT=3002; $env:DATABASE_PATH="data/prueba.db"; npm.cmd run dev:segunda
+```
+
+> En Windows, si PowerShell bloquea `npm` ("la ejecución de scripts está deshabilitada"), usa `npm.cmd`.
