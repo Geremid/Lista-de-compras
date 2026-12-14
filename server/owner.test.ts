@@ -290,7 +290,7 @@ describe('empezar de cero', () => {
     const deleted = clearOrdersAndProducts(db);
     assert.deepEqual(deleted, { detalleCompras: 1, compras: 1, pedidos: 2, productos: 5 });
     const count = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
-    assert.equal(count('suppliers'), 2);
+    assert.equal(count('suppliers'), 3); // Mudito, Señora Tomasa y la Tienda por defecto
     assert.deepEqual(await pending(), { urgent: [], unassigned: [], suppliers: [] });
   });
 });
@@ -366,7 +366,8 @@ describe('migración', () => {
 
       const migrated = openDb(path);
       const v = migrated.prepare('PRAGMA user_version').get() as { user_version: number };
-      assert.equal(v.user_version, 3);
+      assert.equal(v.user_version, 4);
+      assert.ok(migrated.prepare("SELECT 1 FROM suppliers WHERE id = 'sup-default'").get());
       const c = migrated
         .prepare('SELECT quantity_milli, restored_from_item, urgent FROM contributions WHERE id = ?')
         .get('c1') as any;
@@ -381,3 +382,70 @@ describe('migración', () => {
   });
 });
 
+
+describe('Tienda por defecto y eliminar', () => {
+  const del = (path: string, token = tokens.dueno) => api(path, { method: 'DELETE', token });
+  const catalog = async () => (await api('/api/catalog', { token: tokens.dueno })).body;
+
+  test('la Tienda por defecto va siempre primero y no se puede eliminar', async () => {
+    await api('/api/suppliers', { token: tokens.dueno, body: { name: 'Abarrotes Ana' } });
+    assert.deepEqual(
+      (await catalog()).suppliers.map((s: any) => s.name),
+      ['Tienda por defecto', 'Abarrotes Ana', 'Mudito', 'Señora Tomasa'],
+    );
+    assert.equal((await del('/api/suppliers/sup-default')).status, 400);
+  });
+
+  test('un producto nuevo se puede asignar a la Tienda por defecto', async () => {
+    const { body } = await add('cocina', { productName: 'Azafrán' }, 1, 'g');
+    await api(`/api/products/${body.contribution.productId}`, {
+      method: 'PATCH',
+      token: tokens.dueno,
+      body: { supplierId: 'sup-default' },
+    });
+    assert.deepEqual((await rowsOf('Tienda por defecto')).map((r) => r.productName), ['Azafrán']);
+  });
+
+  test('eliminar un lugar: sus productos y pendientes pasan a Por asignar; el historial conserva el nombre', async () => {
+    await add('cocina', { productId: 'prod-jamon' }, 1);
+    const [row] = await rowsOf('Mudito');
+    await confirm(row);
+    await add('sala', { productId: 'prod-aceituna' }, 2, 'bolsa');
+
+    const r = await del('/api/suppliers/sup-mudito');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.movedPending, 1);
+    const p = await pending();
+    assert.deepEqual(p.unassigned.map((x) => x.productName), ['Aceituna']);
+    assert.equal(p.suppliers.find((s) => s.name === 'Mudito'), undefined);
+    assert.equal((await catalog()).products.find((x: any) => x.id === 'prod-jamon').supplierId, null);
+    const history = (await api('/api/purchases', { token: tokens.dueno })).body.purchases;
+    assert.equal(history[0].supplierName, 'Mudito');
+  });
+
+  test('eliminar un producto: sin pendientes sí; con pendientes no', async () => {
+    await add('cocina', { productId: 'prod-chifle' }, 1, 'bolsa');
+    assert.equal((await del('/api/products/prod-chifle')).status, 409);
+    assert.equal((await del('/api/products/prod-wantan')).status, 200);
+    assert.equal((await catalog()).products.some((x: any) => x.id === 'prod-wantan'), false);
+  });
+
+  test('un producto eliminado con historial se oculta y su nombre queda libre', async () => {
+    await add('cocina', { productId: 'prod-chifle' }, 1, 'bolsa');
+    const [row] = await rowsOf('Mudito');
+    const purchase = (await confirm(row)).body.purchase;
+    assert.equal((await del('/api/products/prod-chifle')).status, 200);
+    assert.equal((await catalog()).products.some((x: any) => x.name === 'Chifle'), false);
+    assert.equal((await api(`/api/purchases/${purchase.id}/restore`, { token: tokens.dueno, body: {} })).status, 409);
+    // Volver a pedirlo crea un producto nuevo, en Por asignar.
+    const again = await add('sala', { productName: 'chifle' }, 2, 'bolsa');
+    assert.equal(again.status, 201);
+    assert.notEqual(again.body.contribution.productId, 'prod-chifle');
+    assert.deepEqual((await pending()).unassigned.map((x) => x.productName), ['Chifle']);
+  });
+
+  test('Cocina y Sala no pueden eliminar', async () => {
+    assert.equal((await del('/api/products/prod-wantan', tokens.cocina)).status, 403);
+    assert.equal((await del('/api/suppliers/sup-mudito', tokens.sala)).status, 403);
+  });
+});

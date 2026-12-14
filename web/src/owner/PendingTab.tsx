@@ -189,12 +189,16 @@ function UnassignedRow({
       ) : (
       <div className="assign">
         <select
-          className="input input--select"
+          className="input input--select input--placeholder"
           aria-label={`Lugar de compra para ${row.productName}`}
+          required
           value={supplierId}
           onChange={(e) => setSupplierId(e.target.value)}
         >
-          <option value="">Elegir lugar de compra…</option>
+          {/* Indicación, no opción: oculta en la lista desplegable. */}
+          <option value="" disabled hidden>
+            Elegir lugar de compra…
+          </option>
           {suppliers.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}

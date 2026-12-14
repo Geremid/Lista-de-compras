@@ -114,7 +114,7 @@ export const session = {
   },
 };
 
-async function request<T>(path: string, body?: unknown, method?: 'PATCH'): Promise<T> {
+async function request<T>(path: string, body?: unknown, method?: 'PATCH' | 'DELETE'): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -134,6 +134,9 @@ async function request<T>(path: string, body?: unknown, method?: 'PATCH'): Promi
   if (!res.ok) throw new ApiError(res.status, data.error ?? 'No se pudo completar.');
   return data as T;
 }
+
+/** Lugar de compra fijo del servidor: siempre primero y no se puede eliminar. */
+export const DEFAULT_SUPPLIER_ID = 'sup-default';
 
 export const api = {
   login: (role: Role, code: string) => request<{ token: string; role: Role }>('/api/session', { role, code }),
@@ -158,6 +161,9 @@ export const api = {
   addProduct: (p: ProductInput) => request<{ product: Product }>('/api/products', p),
   updateProduct: (id: string, p: ProductInput) =>
     request<{ product: Product; movedPending: number }>(`/api/products/${encodeURIComponent(id)}`, p, 'PATCH'),
+  deleteSupplier: (id: string) =>
+    request<{ movedPending: number }>(`/api/suppliers/${encodeURIComponent(id)}`, undefined, 'DELETE'),
+  deleteProduct: (id: string) => request<{ deleted: true }>(`/api/products/${encodeURIComponent(id)}`, undefined, 'DELETE'),
   eventsUrl: () => `/api/events?token=${encodeURIComponent(session.token ?? '')}`,
 };
 

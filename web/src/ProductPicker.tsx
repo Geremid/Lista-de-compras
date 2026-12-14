@@ -102,7 +102,7 @@ export function ProductPicker({ products, value, disabled, onChange }: Props) {
               onClick={() => onChange({ name: query.replace(/\s+/g, ' ').trim(), supplierName: null, defaultUnit: null })}
             >
               <span className="suggestion__name">+ Agregar «{query.trim()}»</span>
-              <span className="suggestion__supplier">Producto nuevo · el dueño elegirá dónde comprarlo</span>
+              <span className="suggestion__supplier">Producto nuevo</span>
             </button>
           </li>
         )}

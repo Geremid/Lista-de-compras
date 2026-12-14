@@ -96,15 +96,31 @@ ALTER TABLE contributions ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0 CHECK (ur
 ALTER TABLE purchase_items ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
 `;
 
+/** Lugar de compra fijo para lo que no se sabe dónde comprar. No se puede eliminar. */
+export const DEFAULT_SUPPLIER_ID = 'sup-default';
+export const DEFAULT_SUPPLIER_NAME = 'Tienda por defecto';
+/** Orden de lugares de compra: la Tienda por defecto siempre primero, luego por nombre. */
+export const SUPPLIER_ORDER = `(id = '${DEFAULT_SUPPLIER_ID}') DESC, name COLLATE NOCASE`;
+
+/**
+ * v4: Tienda por defecto, y productos eliminados. Un producto con historial no se
+ * borra de verdad: se oculta y libera su nombre, para que el historial siga intacto.
+ */
+const SCHEMA_V4 = `
+ALTER TABLE products ADD COLUMN deleted_at TEXT;
+INSERT OR IGNORE INTO suppliers (id, name, phone, created_at)
+  VALUES ('${DEFAULT_SUPPLIER_ID}', '${DEFAULT_SUPPLIER_NAME}', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+`;
+
 /** Migraciones en orden. PRAGMA user_version indica cuántas ya se aplicaron. */
-const MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
+const MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
 
 export function openDb(path: string): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
-  // La base empieza vacía: los productos los crean Cocina y Sala al pedir,
-  // y los lugares de compra los agrega el Panel de Compras en su Catálogo.
+  // La base empieza sin productos (los crean Cocina y Sala al pedir) y solo con la
+  // Tienda por defecto; los demás lugares los agrega el Panel de Compras.
   migrate(db);
   return db;
 }

@@ -1,14 +1,16 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { normalize, type Product, type ProductInput, type Supplier } from '../api.ts';
+import { DEFAULT_SUPPLIER_ID, normalize, type Product, type ProductInput, type Supplier } from '../api.ts';
 import type { Catalog } from './OwnerScreen.tsx';
 
 interface Props {
   catalog: Catalog;
   onSaveProduct: (id: string | null, input: ProductInput) => Promise<boolean>;
   onSaveSupplier: (id: string | null, input: { name: string; phone: string }) => Promise<boolean>;
+  onDeleteProduct: (p: Product) => Promise<void>;
+  onDeleteSupplier: (s: Supplier) => Promise<void>;
 }
 
-export function CatalogTab({ catalog, onSaveProduct, onSaveSupplier }: Props) {
+export function CatalogTab({ catalog, onSaveProduct, onSaveSupplier, onDeleteProduct, onDeleteSupplier }: Props) {
   const [filter, setFilter] = useState('');
   const products = useMemo(() => {
     const q = normalize(filter);
@@ -21,16 +23,22 @@ export function CatalogTab({ catalog, onSaveProduct, onSaveSupplier }: Props) {
     <div className="catalog">
       <section className="card">
         <h2 className="card__title">Lugares de compra</h2>
+        <SupplierRow supplier={null} onSave={onSaveSupplier} />
         <ul className="edit-list">
           {catalog.suppliers.map((s) => (
-            <SupplierRow key={`${s.id}:${s.name}:${s.phone ?? ''}`} supplier={s} onSave={onSaveSupplier} />
+            <SupplierRow
+              key={`${s.id}:${s.name}:${s.phone ?? ''}`}
+              supplier={s}
+              onSave={onSaveSupplier}
+              onDelete={s.id === DEFAULT_SUPPLIER_ID ? undefined : onDeleteSupplier}
+            />
           ))}
         </ul>
-        <SupplierRow supplier={null} onSave={onSaveSupplier} />
       </section>
 
       <section className="card">
         <h2 className="card__title">Productos</h2>
+        <ProductRow product={null} catalog={catalog} onSave={onSaveProduct} />
         <input
           className="input"
           type="search"
@@ -46,6 +54,7 @@ export function CatalogTab({ catalog, onSaveProduct, onSaveSupplier }: Props) {
               product={p}
               catalog={catalog}
               onSave={onSaveProduct}
+              onDelete={onDeleteProduct}
             />
           ))}
           {products.length === 0 && (
@@ -54,7 +63,6 @@ export function CatalogTab({ catalog, onSaveProduct, onSaveSupplier }: Props) {
             </li>
           )}
         </ul>
-        <ProductRow product={null} catalog={catalog} onSave={onSaveProduct} />
       </section>
     </div>
   );
@@ -64,9 +72,12 @@ export function CatalogTab({ catalog, onSaveProduct, onSaveSupplier }: Props) {
 function SupplierRow({
   supplier,
   onSave,
+  onDelete,
 }: {
   supplier: Supplier | null;
   onSave: (id: string | null, input: { name: string; phone: string }) => Promise<boolean>;
+  /** Sin onDelete no hay botón ✕ (formulario de alta y Tienda por defecto). */
+  onDelete?: (s: Supplier) => Promise<void>;
 }) {
   const [name, setName] = useState(supplier?.name ?? '');
   const [phone, setPhone] = useState(supplier?.phone ?? '');
@@ -104,11 +115,53 @@ function SupplierRow({
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
         />
-        <button className={`btn ${supplier ? 'btn--primary' : 'btn--add'}`} disabled={!dirty || busy}>
-          {supplier ? 'Guardar' : 'Agregar'}
-        </button>
+        <div className="edit-row__actions">
+          <button className={`btn ${supplier ? 'btn--primary' : 'btn--add'}`} disabled={!dirty || busy}>
+            {supplier ? 'Guardar' : 'Agregar'}
+          </button>
+          {supplier && onDelete && (
+            <DeleteButton
+              label={supplier.name}
+              question={`¿Eliminar el lugar de compra «${supplier.name}»? Sus productos y pedidos pendientes pasarán a Por asignar.`}
+              disabled={busy}
+              onDelete={async () => {
+                setBusy(true);
+                await onDelete(supplier);
+                setBusy(false);
+              }}
+            />
+          )}
+        </div>
       </form>
     </Tag>
+  );
+}
+
+/** Botón cuadrado rojo con ✕. Pide confirmación antes de eliminar. */
+function DeleteButton({
+  label,
+  question,
+  disabled,
+  onDelete,
+}: {
+  label: string;
+  question: string;
+  disabled: boolean;
+  onDelete: () => Promise<void>;
+}) {
+  return (
+    <button
+      type="button"
+      className="btn btn--delete"
+      aria-label={`Eliminar ${label}`}
+      title="Eliminar"
+      disabled={disabled}
+      onClick={() => {
+        if (window.confirm(question)) void onDelete();
+      }}
+    >
+      <span aria-hidden>✕</span>
+    </button>
   );
 }
 
@@ -116,10 +169,12 @@ function ProductRow({
   product,
   catalog,
   onSave,
+  onDelete,
 }: {
   product: Product | null;
   catalog: Catalog;
   onSave: (id: string | null, input: ProductInput) => Promise<boolean>;
+  onDelete?: (p: Product) => Promise<void>;
 }) {
   const [name, setName] = useState(product?.name ?? '');
   const [supplierId, setSupplierId] = useState(product?.supplierId ?? '');
@@ -179,9 +234,23 @@ function ProductRow({
             </option>
           ))}
         </select>
-        <button className={`btn ${product ? 'btn--primary' : 'btn--add'}`} disabled={!dirty || busy}>
-          {product ? 'Guardar' : 'Agregar'}
-        </button>
+        <div className="edit-row__actions">
+          <button className={`btn ${product ? 'btn--primary' : 'btn--add'}`} disabled={!dirty || busy}>
+            {product ? 'Guardar' : 'Agregar'}
+          </button>
+          {product && onDelete && (
+            <DeleteButton
+              label={product.name}
+              question={`¿Eliminar «${product.name}» del catálogo?`}
+              disabled={busy}
+              onDelete={async () => {
+                setBusy(true);
+                await onDelete(product);
+                setBusy(false);
+              }}
+            />
+          )}
+        </div>
       </form>
     </Tag>
   );

@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  ApiError,
-  api,
-  formatQty,
-  type PendingList,
-  type PendingRow,
-  type Product,
-  type ProductInput,
-  type Purchase,
-  type Supplier,
-} from '../api.ts';
+import { ApiError, api, formatQty, type PendingList, type PendingRow, type Product, type ProductInput, type Purchase, type Supplier } from '../api.ts';
 import { useLive } from '../live.ts';
 import { PendingTab } from './PendingTab.tsx';
 import { CompletedTab } from './CompletedTab.tsx';
@@ -127,6 +117,29 @@ export function OwnerScreen({ onLogout }: { onLogout: () => void }) {
     }
   }
 
+  async function deleteSupplier(s: Supplier): Promise<void> {
+    try {
+      const r = await api.deleteSupplier(s.id);
+      setNotice({
+        kind: 'ok',
+        text: r.movedPending > 0 ? `${s.name} eliminado. Sus pendientes pasaron a Por asignar` : `${s.name} eliminado`,
+      });
+      await Promise.all([loadCatalog(), loadPending()]);
+    } catch (err) {
+      fail(err);
+    }
+  }
+
+  async function deleteProduct(p: Product): Promise<void> {
+    try {
+      await api.deleteProduct(p.id);
+      setNotice({ kind: 'ok', text: `${p.name} eliminado` });
+      await loadCatalog();
+    } catch (err) {
+      fail(err);
+    }
+  }
+
   const pendingCount = pending
     ? pending.urgent.length + pending.unassigned.length + pending.suppliers.reduce((n, s) => n + s.rows.length, 0)
     : 0;
@@ -181,7 +194,15 @@ export function OwnerScreen({ onLogout }: { onLogout: () => void }) {
           />
         )}
         {tab === 'completados' && <CompletedTab purchases={purchases} onRestore={restore} />}
-        {tab === 'catalogo' && <CatalogTab catalog={catalog} onSaveProduct={saveProduct} onSaveSupplier={saveSupplier} />}
+        {tab === 'catalogo' && (
+          <CatalogTab
+            catalog={catalog}
+            onSaveProduct={saveProduct}
+            onSaveSupplier={saveSupplier}
+            onDeleteProduct={deleteProduct}
+            onDeleteSupplier={deleteSupplier}
+          />
+        )}
       </main>
 
       <div

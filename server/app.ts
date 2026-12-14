@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { ROLES, UNITS, transaction, type Area, type Db, type Role } from './db.ts';
+import { ROLES, UNITS, transaction, type Area, type Db, type Role, SUPPLIER_ORDER } from './db.ts';
 import { HttpError, requireRole, roleOf, type Authed, type LiveEvent } from './http.ts';
 import { displayName, normalizeName, parseQuantityMilli } from './normalize.ts';
 import { ownerRoutes } from './owner.ts';
@@ -95,12 +95,13 @@ export function createApp(db: Db, config: AppConfig) {
       .prepare(
         `SELECT p.id, p.name, p.supplier_id AS supplierId, s.name AS supplierName, p.default_unit AS defaultUnit
          FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
+         WHERE p.deleted_at IS NULL
          ORDER BY p.name COLLATE NOCASE`,
       )
       .all();
     // Los teléfonos solo los ve el dueño.
     const cols = roleOf(req) === 'dueno' ? 'id, name, phone' : 'id, name';
-    const suppliers = db.prepare(`SELECT ${cols} FROM suppliers ORDER BY name COLLATE NOCASE`).all();
+    const suppliers = db.prepare(`SELECT ${cols} FROM suppliers ORDER BY ${SUPPLIER_ORDER}`).all();
     res.json({ units: UNITS, products, suppliers });
   });
 
@@ -138,7 +139,7 @@ export function createApp(db: Db, config: AppConfig) {
 
       let product: { id: string; supplier_id: string | null } | undefined;
       if (typeof productId === 'string' && productId) {
-        product = db.prepare('SELECT id, supplier_id FROM products WHERE id = ?').get(productId) as typeof product;
+        product = db.prepare('SELECT id, supplier_id FROM products WHERE id = ? AND deleted_at IS NULL').get(productId) as typeof product;
         if (!product) throw new HttpError(400, 'El producto ya no existe. Actualiza la lista.');
       } else {
         const name = typeof productName === 'string' ? productName.replace(/\s+/g, ' ').trim() : '';

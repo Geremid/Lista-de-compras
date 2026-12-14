@@ -1,6 +1,6 @@
 import type { Express, RequestHandler } from 'express';
 import { randomUUID } from 'node:crypto';
-import { UNITS, transaction, type Db } from './db.ts';
+import { DEFAULT_SUPPLIER_ID, UNITS, transaction, type Db } from './db.ts';
 import { HttpError, requireRole, type LiveEvent } from './http.ts';
 import { displayName, normalizeName, parseQuantityMilli } from './normalize.ts';
 
@@ -152,7 +152,7 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
         .map(toApi),
       unassigned: unassigned.sort(urgentFirst).map(toApi),
       suppliers: [...suppliers.values()]
-        .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+        .sort((a, b) => Number(b.id === DEFAULT_SUPPLIER_ID) - Number(a.id === DEFAULT_SUPPLIER_ID) || a.name.localeCompare(b.name, 'es'))
         .map((s) => ({ ...s, rows: s.rows.sort(byName).map(toApi) })),
     });
   });
@@ -262,9 +262,11 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
       if (p.restored_at) return { changed: false };
 
       // Vuelve al lugar de compra actual del producto, para sumarse a pedidos abiertos compatibles.
-      const product = db.prepare('SELECT supplier_id FROM products WHERE id = ?').get(p.product_id) as {
+      const product = db.prepare('SELECT supplier_id, deleted_at FROM products WHERE id = ?').get(p.product_id) as {
         supplier_id: string | null;
+        deleted_at: string | null;
       };
+      if (product.deleted_at) throw new HttpError(409, 'Ese producto se eliminó del catálogo; no se puede restaurar.');
       const now = new Date().toISOString();
       const items = db
         .prepare('SELECT id, area, quantity_milli, urgent FROM purchase_items WHERE purchase_id = ?')
@@ -312,6 +314,55 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
     res.json({ supplier: { id: current.id, name, phone } });
   });
 
+  /**
+   * Eliminar un lugar de compra. Sus productos y sus pedidos pendientes pasan a
+   * "Por asignar"; el historial conserva el nombre con que se confirmó cada compra.
+   */
+  app.delete('/api/suppliers/:id', ...owner, (req, res) => {
+    if (req.params.id === DEFAULT_SUPPLIER_ID) throw new HttpError(400, 'La Tienda por defecto no se puede eliminar.');
+    const moved = transaction(db, () => {
+      if (!db.prepare('SELECT 1 FROM suppliers WHERE id = ?').get(req.params.id)) {
+        throw new HttpError(404, 'Ese lugar de compra no existe.');
+      }
+      const pending = db
+        .prepare("UPDATE contributions SET supplier_id = NULL WHERE supplier_id = ? AND status = 'pending'")
+        .run(req.params.id);
+      db.prepare('UPDATE contributions SET supplier_id = NULL WHERE supplier_id = ?').run(req.params.id);
+      db.prepare('UPDATE purchases SET supplier_id = NULL WHERE supplier_id = ?').run(req.params.id);
+      db.prepare('UPDATE products SET supplier_id = NULL WHERE supplier_id = ?').run(req.params.id);
+      db.prepare('DELETE FROM suppliers WHERE id = ?').run(req.params.id);
+      return Number(pending.changes);
+    });
+    emit({ type: 'catalog.changed' });
+    if (moved > 0) emit({ type: 'contributions.changed' });
+    res.json({ deleted: true, movedPending: moved });
+  });
+
+  /**
+   * Eliminar un producto. No se permite si tiene pedidos pendientes. Si tiene historial
+   * se oculta y libera su nombre (un pedido futuro con ese nombre crea uno nuevo).
+   */
+  app.delete('/api/products/:id', ...owner, (req, res) => {
+    transaction(db, () => {
+      if (!db.prepare('SELECT 1 FROM products WHERE id = ? AND deleted_at IS NULL').get(req.params.id)) {
+        throw new HttpError(404, 'Ese producto no existe.');
+      }
+      if (db.prepare("SELECT 1 FROM contributions WHERE product_id = ? AND status = 'pending'").get(req.params.id)) {
+        throw new HttpError(409, 'Tiene pedidos pendientes. Confírmalos antes de eliminarlo.');
+      }
+      if (db.prepare('SELECT 1 FROM contributions WHERE product_id = ?').get(req.params.id)) {
+        db.prepare("UPDATE products SET deleted_at = ?, name_norm = id || ':eliminado' WHERE id = ?").run(
+          new Date().toISOString(),
+          req.params.id,
+        );
+      } else {
+        db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
+      }
+    });
+    emit({ type: 'catalog.changed' });
+    res.json({ deleted: true });
+  });
+
   function checkSupplier(raw: unknown): string | null {
     if (raw === null || raw === undefined || raw === '') return null;
     if (typeof raw !== 'string' || !db.prepare('SELECT 1 FROM suppliers WHERE id = ?').get(raw)) {
@@ -347,7 +398,9 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
   app.patch('/api/products/:id', ...owner, (req, res) => {
     const body = req.body ?? {};
     const current = db
-      .prepare('SELECT id, name, supplier_id AS supplierId, default_unit AS defaultUnit FROM products WHERE id = ?')
+      .prepare(
+        'SELECT id, name, supplier_id AS supplierId, default_unit AS defaultUnit FROM products WHERE id = ? AND deleted_at IS NULL',
+      )
       .get(req.params.id) as { id: string; name: string; supplierId: string | null; defaultUnit: string | null } | undefined;
     if (!current) throw new HttpError(404, 'Ese producto no existe.');
 
