@@ -13,6 +13,7 @@
     "build": "vite build",
     "start": "node --env-file-if-exists=.env server/index.ts",
     "seed": "node --env-file-if-exists=.env server/seed-cli.ts",
+    "limpiar": "node --env-file-if-exists=.env server/limpiar-cli.ts",
     "test": "node --test \"server/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

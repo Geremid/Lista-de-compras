@@ -48,7 +48,11 @@ export function CatalogTab({ catalog, onSaveProduct, onSaveSupplier }: Props) {
               onSave={onSaveProduct}
             />
           ))}
-          {products.length === 0 && <li className="muted">Ningún producto coincide.</li>}
+          {products.length === 0 && (
+            <li className="muted">
+              {filter ? 'Ningún producto coincide.' : 'Aún no hay productos. Se crean solos cuando Cocina o Sala los piden.'}
+            </li>
+          )}
         </ul>
         <ProductRow product={null} catalog={catalog} onSave={onSaveProduct} />
       </section>

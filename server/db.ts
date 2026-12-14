@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { normalizeName } from './normalize.ts';
 
 export type Db = DatabaseSync;
 
@@ -55,17 +54,14 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 `;
 
-/** Catálogo inicial confirmado en el PRD. Ids estables para que la carga sea repetible. */
+/**
+ * Lugares de compra confirmados en el PRD. Ids estables para que la carga sea repetible.
+ * No se cargan productos: el catálogo se forma con lo que Cocina y Sala piden,
+ * y el Panel de Compras asigna a cada producto nuevo su lugar de compra.
+ */
 const SEED_SUPPLIERS = [
   { id: 'sup-senora-tomasa', name: 'Señora Tomasa' },
   { id: 'sup-mudito', name: 'Mudito' },
-];
-const SEED_PRODUCTS = [
-  { id: 'prod-holantao', name: 'Holantao', supplierId: 'sup-senora-tomasa' },
-  { id: 'prod-wantan', name: 'Wantan', supplierId: 'sup-senora-tomasa' },
-  { id: 'prod-jamon', name: 'Jamón', supplierId: 'sup-mudito' },
-  { id: 'prod-chifle', name: 'Chifle', supplierId: 'sup-mudito' },
-  { id: 'prod-aceituna', name: 'Aceituna', supplierId: 'sup-mudito' },
 ];
 
 /**
@@ -127,16 +123,30 @@ function migrate(db: Db): void {
   });
 }
 
-/** Inserta el catálogo inicial sin pisar cambios que el dueño haya hecho. */
+/** Inserta los lugares de compra iniciales sin pisar cambios que el dueño haya hecho. */
 export function seed(db: Db): void {
   const now = new Date().toISOString();
   const insSup = db.prepare('INSERT OR IGNORE INTO suppliers (id, name, created_at) VALUES (?, ?, ?)');
-  const insProd = db.prepare(
-    'INSERT OR IGNORE INTO products (id, name, name_norm, supplier_id, created_at) VALUES (?, ?, ?, ?, ?)',
-  );
   transaction(db, () => {
     for (const s of SEED_SUPPLIERS) insSup.run(s.id, s.name, now);
-    for (const p of SEED_PRODUCTS) insProd.run(p.id, p.name, normalizeName(p.name), p.supplierId, now);
+  });
+}
+
+/**
+ * Borra pedidos, compras y productos para empezar de cero. Conserva los lugares
+ * de compra y las sesiones abiertas. Devuelve cuántas filas se borraron de cada tabla.
+ */
+export function clearOrdersAndProducts(db: Db): Record<string, number> {
+  return transaction(db, () => {
+    // contributions y purchase_items se referencian entre sí: primero se sueltan los enlaces.
+    db.exec('UPDATE contributions SET purchase_id = NULL, restored_from_item = NULL');
+    const count = (sql: string) => Number(db.prepare(sql).run().changes);
+    return {
+      detalleCompras: count('DELETE FROM purchase_items'),
+      compras: count('DELETE FROM purchases'),
+      pedidos: count('DELETE FROM contributions'),
+      productos: count('DELETE FROM products'),
+    };
   });
 }
 

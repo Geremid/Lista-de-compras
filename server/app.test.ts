@@ -5,10 +5,12 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from './app.ts';
 import { openDb, seed } from './db.ts';
+import { addExampleProducts } from './test-fixtures.ts';
 
 let server: Server;
 let base: string;
 const db = openDb(':memory:');
+addExampleProducts(db);
 
 before(async () => {
   const { app } = createApp(db, { ownerCode: '000' });
@@ -63,14 +65,18 @@ describe('accesos', () => {
 });
 
 describe('catálogo inicial', () => {
-  test('carga los 5 productos con su proveedor y es repetible', async () => {
-    seed(db); // segunda carga: no duplica
+  test('una base nueva tiene los lugares del PRD y ningún producto; la carga es repetible', () => {
+    const fresh = openDb(':memory:');
+    seed(fresh); // segunda carga: no duplica
+    const names = fresh.prepare('SELECT name FROM suppliers ORDER BY name').all().map((r: any) => r.name);
+    assert.deepEqual(names, ['Mudito', 'Señora Tomasa']);
+    assert.equal((fresh.prepare('SELECT COUNT(*) AS n FROM products').get() as { n: number }).n, 0);
+    fresh.close();
+  });
+
+  test('las unidades llegan con el catálogo', async () => {
     const token = await login('cocina');
     const { body } = await api('/api/catalog', { token });
-    const bySupplier = (name: string) =>
-      body.products.filter((p: any) => p.supplierName === name).map((p: any) => p.name).sort();
-    assert.deepEqual(bySupplier('Señora Tomasa'), ['Holantao', 'Wantan']);
-    assert.deepEqual(bySupplier('Mudito'), ['Aceituna', 'Chifle', 'Jamón']);
     assert.ok(body.units.includes('kg'));
   });
 });

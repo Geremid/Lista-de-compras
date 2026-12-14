@@ -8,7 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from './app.ts';
-import { openDb, type Db } from './db.ts';
+import { clearOrdersAndProducts, openDb, type Db } from './db.ts';
+import { addExampleProducts } from './test-fixtures.ts';
 
 // Pruebas de aceptación de DESARROLLO.md. Cada prueba arranca con una base limpia.
 // Cocina y Sala entran sin contraseña; el panel usa la suya.
@@ -30,6 +31,7 @@ async function api(path: string, init: { method?: string; body?: unknown; token?
 beforeEach(async () => {
   server?.close();
   db = openDb(':memory:');
+  addExampleProducts(db);
   const { app } = createApp(db, { ownerCode: codes.dueno });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
@@ -259,6 +261,31 @@ describe('catálogo del dueño', () => {
   test('un acceso de área no puede editar el catálogo', async () => {
     const r = await api('/api/products/prod-chifle', { method: 'PATCH', token: tokens.cocina, body: { supplierId: null } });
     assert.equal(r.status, 403);
+  });
+});
+
+describe('empezar de cero', () => {
+  test('el primer pedido de un producto lo crea; los siguientes lo reutilizan', async () => {
+    clearOrdersAndProducts(db);
+    const first = await add('cocina', { productName: 'Tomate' }, 2);
+    const again = await add('sala', { productName: 'tomate' }, 1);
+    assert.equal(first.status, 201);
+    assert.equal(again.body.contribution.productId, first.body.contribution.productId);
+    const { products } = (await api('/api/catalog', { token: tokens.cocina })).body;
+    assert.deepEqual(products.map((p: any) => p.name), ['Tomate']);
+  });
+
+  test('limpiar borra pedidos, compras (incluso restauradas) y productos, y conserva los lugares', async () => {
+    await add('cocina', { productId: 'prod-jamon' }, 1);
+    const [row] = await rowsOf('Mudito');
+    const { purchase } = (await confirm(row)).body;
+    await api(`/api/purchases/${purchase.id}/restore`, { token: tokens.dueno, body: {} });
+
+    const deleted = clearOrdersAndProducts(db);
+    assert.deepEqual(deleted, { detalleCompras: 1, compras: 1, pedidos: 2, productos: 5 });
+    const count = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+    assert.equal(count('suppliers'), 2);
+    assert.deepEqual(await pending(), { unassigned: [], suppliers: [] });
   });
 });
 

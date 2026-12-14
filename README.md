@@ -45,7 +45,8 @@ npm run dev
 - **Cocina** y **Sala** entran con un toque, sin contraseña. Solo pueden registrar pedidos de su área.
 - **Panel de Compras** pide contraseña: `000` (se cambia con `CODIGO_PANEL` en `.env`).
 - La base se actualiza sola al arrancar (migraciones versionadas); los pedidos existentes se conservan.
-- El catálogo inicial (Señora Tomasa y Mudito) se carga solo al arrancar; `npm run seed` lo repite sin duplicar.
+- El catálogo empieza **sin productos**: cada producto se crea la primera vez que Cocina o Sala lo pide, y el Panel de Compras le asigna su lugar de compra (queda recordado). Los lugares del PRD (Señora Tomasa y Mudito) se cargan solos al arrancar.
+- Para empezar de cero: `npm.cmd run limpiar`. Guarda un respaldo en `data/respaldo-<fecha>.db` y borra pedidos, compras y productos; conserva los lugares de compra.
 
 Producción en una sola máquina: `npm run build` y luego `npm start` (la API entrega la web compilada en http://localhost:3001).
 
