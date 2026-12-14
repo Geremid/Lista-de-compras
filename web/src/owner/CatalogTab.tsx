@@ -88,9 +88,9 @@ function SupplierRow({
   return (
     <Tag className={`edit-row ${supplier ? '' : 'edit-row--new'}`}>
       <form className="edit-row__form edit-row__form--supplier" onSubmit={submit}>
-        {!supplier && <span className="edit-row__new-label">Nuevo lugar de compra</span>}
+        {!supplier && <span className="edit-row__new-label">Agregar lugar de compra</span>}
         <input
-          className="input"
+          className="input edit-row__name"
           placeholder="Nombre"
           aria-label="Nombre del lugar"
           value={name}
@@ -104,7 +104,7 @@ function SupplierRow({
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
         />
-        <button className="btn btn--primary" disabled={!dirty || busy}>
+        <button className={`btn ${supplier ? 'btn--primary' : 'btn--add'}`} disabled={!dirty || busy}>
           {supplier ? 'Guardar' : 'Agregar'}
         </button>
       </form>
@@ -145,9 +145,9 @@ function ProductRow({
   return (
     <Tag className={`edit-row ${product ? '' : 'edit-row--new'} ${product && !product.supplierId ? 'edit-row--warn' : ''}`}>
       <form className="edit-row__form" onSubmit={submit}>
-        {!product && <span className="edit-row__new-label">Nuevo producto</span>}
+        {!product && <span className="edit-row__new-label">Agregar producto</span>}
         <input
-          className="input"
+          className="input edit-row__name"
           placeholder="Producto"
           aria-label="Nombre del producto"
           value={name}
@@ -172,14 +172,14 @@ function ProductRow({
           value={unit}
           onChange={(e) => setUnit(e.target.value)}
         >
-          <option value="">Unidad: libre</option>
+          <option value="">Sin unidad</option>
           {catalog.units.map((u) => (
             <option key={u} value={u}>
               {u}
             </option>
           ))}
         </select>
-        <button className="btn btn--primary" disabled={!dirty || busy}>
+        <button className={`btn ${product ? 'btn--primary' : 'btn--add'}`} disabled={!dirty || busy}>
           {product ? 'Guardar' : 'Agregar'}
         </button>
       </form>

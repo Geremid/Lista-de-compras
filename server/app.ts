@@ -30,20 +30,21 @@ interface ContributionRow {
   supplierName: string | null;
   status: 'pending' | 'completed';
   restored: number;
+  urgent: number;
   createdAt: string;
 }
 
 const CONTRIBUTION_SELECT = `
   SELECT c.id, c.area, c.product_id AS productId, p.name AS productName, c.unit,
          c.quantity_milli AS quantityMilli, c.supplier_id AS supplierId, s.name AS supplierName,
-         c.status, c.restored_from_item IS NOT NULL AS restored, c.created_at AS createdAt
+         c.status, c.restored_from_item IS NOT NULL AS restored, c.urgent, c.created_at AS createdAt
   FROM contributions c
   JOIN products p ON p.id = c.product_id
   LEFT JOIN suppliers s ON s.id = c.supplier_id`;
 
 function toApi(row: ContributionRow) {
-  const { quantityMilli, restored, ...rest } = row;
-  return { ...rest, restored: Boolean(restored), quantity: quantityMilli / 1000 };
+  const { quantityMilli, restored, urgent, ...rest } = row;
+  return { ...rest, restored: Boolean(restored), urgent: Boolean(urgent), quantity: quantityMilli / 1000 };
 }
 
 export function createApp(db: Db, config: AppConfig) {
@@ -110,6 +111,7 @@ export function createApp(db: Db, config: AppConfig) {
   app.post('/api/contributions', auth, workers, (req, res) => {
     const area = roleOf(req) as Area;
     const { id, productId, productName, unit, quantity } = req.body ?? {};
+    const urgent = req.body?.urgent === true ? 1 : 0;
 
     if (typeof id !== 'string' || !UUID_RE.test(id)) throw new HttpError(400, 'Falta el identificador del envío.');
     const quantityMilli = parseQuantityMilli(quantity);
@@ -125,7 +127,11 @@ export function createApp(db: Db, config: AppConfig) {
           ? existing.productId === productId
           : normalizeName(existing.productName) === normalizeName(String(productName ?? ''));
         const same =
-          existing.area === area && sameProduct && existing.unit === unit && existing.quantityMilli === quantityMilli;
+          existing.area === area &&
+          sameProduct &&
+          existing.unit === unit &&
+          existing.quantityMilli === quantityMilli &&
+          existing.urgent === urgent;
         if (!same) throw new HttpError(409, 'Este envío ya se registró con otros datos.');
         return { row: existing, created: false };
       }
@@ -154,9 +160,9 @@ export function createApp(db: Db, config: AppConfig) {
       }
 
       db.prepare(
-        `INSERT INTO contributions (id, area, product_id, unit, quantity_milli, supplier_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, area, product.id, unit, quantityMilli, product.supplier_id, new Date().toISOString());
+        `INSERT INTO contributions (id, area, product_id, unit, quantity_milli, supplier_id, urgent, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, area, product.id, unit, quantityMilli, product.supplier_id, urgent, new Date().toISOString());
       return { row: getContribution.get(id) as unknown as ContributionRow, created: true };
     });
 

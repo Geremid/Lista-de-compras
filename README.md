@@ -19,7 +19,7 @@ Lineamientos para implementar la primera versión con Codex.
 | Entrega | Contenido | Estado |
 |---|---|---|
 | v0.1 · Vista del trabajador | Ingreso por área (Cocina / Sala), búsqueda en el catálogo, producto nuevo "Por asignar", cantidad decimal + unidad, Agregar con confirmación del servidor, reintento sin duplicados, lista de últimos pedidos en vivo | ✅ |
-| v0.2 · Panel del dueño | Pendientes por proveedor con suma de aportes y detalle por área, Por asignar, checklist con confirmación verificada en el servidor, Últimos completados, No llegó · Restaurar (una sola vez), catálogo editable con teléfono y botón Llamar | ✅ |
+| v0.2 · Panel del dueño | Pendientes por proveedor con suma de aportes y detalle por área, Por asignar, checklist con confirmación verificada en el servidor, Últimos completados, No llegó · Restaurar (una sola vez), catálogo editable con teléfono y botón Llamar. Pedidos **urgentes**: Cocina y Sala los marcan y aparecen primero en el panel | ✅ |
 
 ## Stack
 
@@ -70,7 +70,7 @@ Cada navegador guarda una sola sesión por dirección, así que usa dos ventanas
 Para una segunda instancia con su propia base (sin tocar tus datos):
 
 ```powershell
-$env:WEB_PORT=5174; $env:API_PORT=3002; $env:DATABASE_PATH="data/prueba.db"; npm.cmd run dev
+$env:WEB_PORT=5174; $env:API_PORT=3002; $env:DATABASE_PATH="data/prueba.db"; npm.cmd run dev:segunda
 ```
 
 > En Windows, si PowerShell bloquea `npm` ("la ejecución de scripts está deshabilitada"), usa `npm.cmd`.

@@ -43,11 +43,17 @@ beforeEach(async () => {
 });
 after(() => server.close());
 
-const add = (area: 'cocina' | 'sala', product: { productId?: string; productName?: string }, quantity: number, unit = 'kg') =>
-  api('/api/contributions', { token: tokens[area], body: { id: randomUUID(), ...product, quantity, unit } });
+const add = (
+  area: 'cocina' | 'sala',
+  product: { productId?: string; productName?: string },
+  quantity: number,
+  unit = 'kg',
+  urgent = false,
+) => api('/api/contributions', { token: tokens[area], body: { id: randomUUID(), ...product, quantity, unit, urgent } });
 
 async function pending() {
   return (await api('/api/pending', { token: tokens.dueno })).body as {
+    urgent: any[];
     unassigned: any[];
     suppliers: { id: string; name: string; rows: any[] }[];
   };
@@ -285,7 +291,55 @@ describe('empezar de cero', () => {
     assert.deepEqual(deleted, { detalleCompras: 1, compras: 1, pedidos: 2, productos: 5 });
     const count = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
     assert.equal(count('suppliers'), 2);
-    assert.deepEqual(await pending(), { unassigned: [], suppliers: [] });
+    assert.deepEqual(await pending(), { urgent: [], unassigned: [], suppliers: [] });
+  });
+});
+
+describe('urgente', () => {
+  test('un pedido urgente aparece primero, en su propio bloque, con su lugar de compra', async () => {
+    await add('cocina', { productId: 'prod-jamon' }, 1);
+    await add('sala', { productId: 'prod-wantan' }, 2, 'paquete', true);
+    const p = await pending();
+    assert.deepEqual(p.urgent.map((r) => [r.productName, r.supplierName, r.urgent]), [['Wantan', 'Señora Tomasa', true]]);
+    // Ya no se repite en el bloque de su proveedor.
+    assert.equal(p.suppliers.find((s) => s.name === 'Señora Tomasa'), undefined);
+    assert.deepEqual((await rowsOf('Mudito')).map((r) => r.productName), ['Jamón']);
+  });
+
+  test('basta un aporte urgente para que toda la fila lo sea; el detalle dice cuál', async () => {
+    await add('cocina', { productId: 'prod-jamon' }, 2);
+    await add('sala', { productId: 'prod-jamon' }, 1, 'kg', true);
+    const [row] = (await pending()).urgent;
+    assert.equal(row.quantity, 3);
+    assert.deepEqual(row.items.map((i: any) => [i.area, i.urgent]), [['cocina', false], ['sala', true]]);
+  });
+
+  test('un urgente sin lugar asignado queda primero en Por asignar', async () => {
+    await add('cocina', { productName: 'Apio' }, 1, 'atado');
+    await add('sala', { productName: 'Culantro' }, 1, 'atado', true);
+    const p = await pending();
+    assert.deepEqual(p.unassigned.map((r) => r.productName), ['Culantro', 'Apio']);
+    assert.equal(p.urgent.length, 0);
+  });
+
+  test('se confirma como cualquier fila y al restaurar sigue siendo urgente', async () => {
+    await add('cocina', { productId: 'prod-chifle' }, 1, 'bolsa', true);
+    const [row] = (await pending()).urgent;
+    const { purchase } = (await confirm(row)).body;
+    assert.equal((await pending()).urgent.length, 0);
+    await api(`/api/purchases/${purchase.id}/restore`, { token: tokens.dueno, body: {} });
+    const [back] = (await pending()).urgent;
+    assert.equal(back.productName, 'Chifle');
+    assert.equal(back.items[0].restored, true);
+  });
+
+  test('el trabajador ve su pedido marcado urgente; un reintento con otra marca es conflicto', async () => {
+    const id = randomUUID();
+    const body = { id, productId: 'prod-aceituna', quantity: 1, unit: 'kg', urgent: true };
+    const first = await api('/api/contributions', { token: tokens.sala, body });
+    assert.equal(first.body.contribution.urgent, true);
+    const retry = await api('/api/contributions', { token: tokens.sala, body: { ...body, urgent: false } });
+    assert.equal(retry.status, 409);
   });
 });
 
@@ -312,10 +366,13 @@ describe('migración', () => {
 
       const migrated = openDb(path);
       const v = migrated.prepare('PRAGMA user_version').get() as { user_version: number };
-      assert.equal(v.user_version, 2);
-      const c = migrated.prepare('SELECT quantity_milli, restored_from_item FROM contributions WHERE id = ?').get('c1') as any;
+      assert.equal(v.user_version, 3);
+      const c = migrated
+        .prepare('SELECT quantity_milli, restored_from_item, urgent FROM contributions WHERE id = ?')
+        .get('c1') as any;
       assert.equal(c.quantity_milli, 2000);
       assert.equal(c.restored_from_item, null);
+      assert.equal(c.urgent, 0);
       migrated.close();
       openDb(path).close(); // abrir de nuevo no vuelve a migrar
     } finally {

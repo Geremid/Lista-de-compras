@@ -20,6 +20,7 @@ interface PendingRow {
   supplierName: string | null;
   supplierPhone: string | null;
   restored: number;
+  urgent: number;
   createdAt: string;
 }
 
@@ -71,7 +72,7 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
         `SELECT c.id, c.area, c.product_id AS productId, p.name AS productName, c.unit,
                 c.quantity_milli AS quantityMilli, c.supplier_id AS supplierId,
                 s.name AS supplierName, s.phone AS supplierPhone,
-                c.restored_from_item IS NOT NULL AS restored, c.created_at AS createdAt
+                c.restored_from_item IS NOT NULL AS restored, c.urgent, c.created_at AS createdAt
          FROM contributions c
          JOIN products p ON p.id = c.product_id
          LEFT JOIN suppliers s ON s.id = c.supplier_id
@@ -86,8 +87,11 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
       productName: string;
       unit: string;
       supplierId: string | null;
+      supplierName: string | null;
+      supplierPhone: string | null;
       quantityMilli: number;
-      items: { id: string; area: string; quantity: number; createdAt: string; restored: boolean }[];
+      urgent: boolean;
+      items: { id: string; area: string; quantity: number; createdAt: string; restored: boolean; urgent: boolean }[];
     };
     const groups = new Map<string, Group>();
     const suppliers = new Map<string, { id: string; name: string; phone: string | null; rows: Group[] }>();
@@ -96,26 +100,57 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
       const key = `${r.supplierId ?? '-'}|${r.productId}|${r.unit}`;
       let g = groups.get(key);
       if (!g) {
-        g = { key, productId: r.productId, productName: r.productName, unit: r.unit, supplierId: r.supplierId, quantityMilli: 0, items: [] };
+        g = {
+          key,
+          productId: r.productId,
+          productName: r.productName,
+          unit: r.unit,
+          supplierId: r.supplierId,
+          supplierName: r.supplierName,
+          supplierPhone: r.supplierPhone,
+          quantityMilli: 0,
+          urgent: false,
+          items: [],
+        };
         groups.set(key, g);
-        if (r.supplierId && !suppliers.has(r.supplierId)) {
-          suppliers.set(r.supplierId, { id: r.supplierId, name: r.supplierName!, phone: r.supplierPhone, rows: [] });
-        }
       }
       g.quantityMilli += r.quantityMilli;
-      g.items.push({ id: r.id, area: r.area, quantity: qty(r.quantityMilli), createdAt: r.createdAt, restored: Boolean(r.restored) });
+      // Una fila es urgente si al menos uno de sus aportes lo es.
+      g.urgent ||= Boolean(r.urgent);
+      g.items.push({
+        id: r.id,
+        area: r.area,
+        quantity: qty(r.quantityMilli),
+        createdAt: r.createdAt,
+        restored: Boolean(r.restored),
+        urgent: Boolean(r.urgent),
+      });
     }
 
     const toApi = ({ quantityMilli, ...g }: Group) => ({ ...g, quantity: qty(quantityMilli) });
-    const byName = (a: { productName: string }, b: { productName: string }) => a.productName.localeCompare(b.productName, 'es');
+    const byName = (a: Group, b: Group) => a.productName.localeCompare(b.productName, 'es');
+    const urgentFirst = (a: Group, b: Group) => Number(b.urgent) - Number(a.urgent) || byName(a, b);
+
+    // Las filas urgentes con lugar asignado van a su propio bloque, al inicio del panel.
+    // Las urgentes sin lugar siguen en Por asignar (primero), porque falta elegir dónde comprarlas.
+    const urgent: Group[] = [];
     const unassigned: Group[] = [];
     for (const g of groups.values()) {
-      if (g.supplierId) suppliers.get(g.supplierId)!.rows.push(g);
-      else unassigned.push(g);
+      if (!g.supplierId) unassigned.push(g);
+      else if (g.urgent) urgent.push(g);
+      else {
+        if (!suppliers.has(g.supplierId)) {
+          suppliers.set(g.supplierId, { id: g.supplierId, name: g.supplierName!, phone: g.supplierPhone, rows: [] });
+        }
+        suppliers.get(g.supplierId)!.rows.push(g);
+      }
     }
 
     res.json({
-      unassigned: unassigned.sort(byName).map(toApi),
+      urgent: urgent
+        .sort((a, b) => a.supplierName!.localeCompare(b.supplierName!, 'es') || byName(a, b))
+        .map(toApi),
+      unassigned: unassigned.sort(urgentFirst).map(toApi),
       suppliers: [...suppliers.values()]
         .sort((a, b) => a.name.localeCompare(b.name, 'es'))
         .map((s) => ({ ...s, rows: s.rows.sort(byName).map(toApi) })),
@@ -147,7 +182,7 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
       const rows = db
         .prepare(
           `SELECT c.id, c.area, c.product_id AS productId, p.name AS productName, c.unit, c.status,
-                  c.quantity_milli AS quantityMilli, c.supplier_id AS supplierId, s.name AS supplierName
+                  c.quantity_milli AS quantityMilli, c.supplier_id AS supplierId, s.name AS supplierName, c.urgent
            FROM contributions c JOIN products p ON p.id = c.product_id
            LEFT JOIN suppliers s ON s.id = c.supplier_id
            WHERE c.id IN (${marks})`,
@@ -171,11 +206,11 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(id, first.productId, first.productName, first.supplierId, first.supplierName, first.unit, totalMilli, now);
       const insItem = db.prepare(
-        'INSERT INTO purchase_items (id, purchase_id, contribution_id, area, quantity_milli) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO purchase_items (id, purchase_id, contribution_id, area, quantity_milli, urgent) VALUES (?, ?, ?, ?, ?, ?)',
       );
       const complete = db.prepare("UPDATE contributions SET status = 'completed', purchase_id = ? WHERE id = ?");
       for (const r of rows) {
-        insItem.run(randomUUID(), id, r.id, r.area, r.quantityMilli);
+        insItem.run(randomUUID(), id, r.id, r.area, r.quantityMilli, r.urgent);
         complete.run(id, r.id);
       }
       return getPurchase(id);
@@ -232,13 +267,15 @@ export function ownerRoutes(app: Express, db: Db, { auth, emit }: Deps) {
       };
       const now = new Date().toISOString();
       const items = db
-        .prepare('SELECT id, area, quantity_milli FROM purchase_items WHERE purchase_id = ?')
-        .all(p.id) as { id: string; area: string; quantity_milli: number }[];
+        .prepare('SELECT id, area, quantity_milli, urgent FROM purchase_items WHERE purchase_id = ?')
+        .all(p.id) as { id: string; area: string; quantity_milli: number; urgent: number }[];
       const ins = db.prepare(
-        `INSERT INTO contributions (id, area, product_id, unit, quantity_milli, supplier_id, created_at, restored_from_item)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO contributions (id, area, product_id, unit, quantity_milli, supplier_id, created_at, restored_from_item, urgent)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
-      for (const i of items) ins.run(randomUUID(), i.area, p.product_id, p.unit, i.quantity_milli, product.supplier_id, now, i.id);
+      for (const i of items) {
+        ins.run(randomUUID(), i.area, p.product_id, p.unit, i.quantity_milli, product.supplier_id, now, i.id, i.urgent);
+      }
       // Con una sola cuenta de dueño, el historial registra la fecha y hora de la acción.
       db.prepare("UPDATE purchases SET restored_at = ?, restored_by = 'dueno' WHERE id = ?").run(now, p.id);
       return { changed: true };

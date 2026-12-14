@@ -90,8 +90,14 @@ ALTER TABLE contributions ADD COLUMN restored_from_item TEXT REFERENCES purchase
 CREATE UNIQUE INDEX contributions_restored_from ON contributions(restored_from_item);
 `;
 
+/** Pedido urgente: el Panel de Compras lo muestra primero. Se conserva al confirmar y al restaurar. */
+const SCHEMA_V3 = `
+ALTER TABLE contributions ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0 CHECK (urgent IN (0, 1));
+ALTER TABLE purchase_items ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
+`;
+
 /** Migraciones en orden. PRAGMA user_version indica cuántas ya se aplicaron. */
-const MIGRATIONS = [SCHEMA_V1, SCHEMA_V2];
+const MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
 
 export function openDb(path: string): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });

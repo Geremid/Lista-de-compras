@@ -20,6 +20,7 @@ export interface Contribution {
   supplierName: string | null;
   status: 'pending' | 'completed';
   restored: boolean;
+  urgent: boolean;
   createdAt: string;
 }
 
@@ -35,6 +36,7 @@ export interface PendingItem {
   quantity: number;
   createdAt: string;
   restored: boolean;
+  urgent: boolean;
 }
 
 /** Fila del checklist: aportes pendientes con el mismo producto, unidad y proveedor. */
@@ -44,11 +46,17 @@ export interface PendingRow {
   productName: string;
   unit: string;
   supplierId: string | null;
+  supplierName: string | null;
+  supplierPhone: string | null;
   quantity: number;
+  /** Al menos un aporte de la fila es urgente. */
+  urgent: boolean;
   items: PendingItem[];
 }
 
 export interface PendingList {
+  /** Filas urgentes con lugar asignado: se muestran primero. */
+  urgent: PendingRow[];
   unassigned: PendingRow[];
   suppliers: (Supplier & { rows: PendingRow[] })[];
 }
@@ -78,6 +86,7 @@ export interface NewContribution {
   productName?: string;
   quantity: string;
   unit: string;
+  urgent: boolean;
 }
 
 /** El servidor respondió con un error: no tiene sentido reintentar igual. */

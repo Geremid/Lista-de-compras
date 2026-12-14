@@ -23,6 +23,7 @@ export function MyOrders({ area, contributions }: { area: Area; contributions: C
               <div className="order__meta">
                 <span className={c.supplierName ? '' : 'order__unassigned'}>{c.supplierName ?? 'Por asignar'}</span>
                 <span>{when(c.createdAt)}</span>
+                {c.urgent && c.status === 'pending' && <span className="pill pill--urgent">Urgente</span>}
                 <span className={`pill pill--${c.status}`}>
                   {c.status === 'completed' ? 'Comprado' : c.restored ? 'Pendiente · no llegó' : 'Pendiente'}
                 </span>

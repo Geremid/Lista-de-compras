@@ -128,11 +128,14 @@ export function OwnerScreen({ onLogout }: { onLogout: () => void }) {
   }
 
   const pendingCount = pending
-    ? pending.unassigned.length + pending.suppliers.reduce((n, s) => n + s.rows.length, 0)
+    ? pending.urgent.length + pending.unassigned.length + pending.suppliers.reduce((n, s) => n + s.rows.length, 0)
+    : 0;
+  const urgentCount = pending
+    ? pending.urgent.length + pending.unassigned.filter((r) => r.urgent).length
     : 0;
 
-  const tabs: { id: Tab; label: string; badge?: number }[] = [
-    { id: 'pendientes', label: 'Pendientes', badge: pendingCount },
+  const tabs: { id: Tab; label: string; badge?: number; alert?: number }[] = [
+    { id: 'pendientes', label: 'Pendientes', badge: pendingCount, alert: urgentCount },
     { id: 'completados', label: 'Completados' },
     { id: 'catalogo', label: 'Catálogo' },
   ];
@@ -163,6 +166,7 @@ export function OwnerScreen({ onLogout }: { onLogout: () => void }) {
           >
             {t.label}
             {t.badge ? <span className="tab__badge">{t.badge}</span> : null}
+            {t.alert ? <span className="tab__badge tab__badge--urgent">{t.alert} urgente{t.alert > 1 ? 's' : ''}</span> : null}
           </button>
         ))}
       </nav>

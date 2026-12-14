@@ -12,7 +12,7 @@ interface Props {
 
 export function PendingTab({ pending, suppliers, onConfirm, onAssign }: Props) {
   if (!pending) return <p className="muted">Cargando…</p>;
-  if (pending.unassigned.length === 0 && pending.suppliers.length === 0) {
+  if (pending.urgent.length === 0 && pending.unassigned.length === 0 && pending.suppliers.length === 0) {
     return (
       <section className="card empty">
         <strong>No hay pendientes</strong>
@@ -23,6 +23,22 @@ export function PendingTab({ pending, suppliers, onConfirm, onAssign }: Props) {
 
   return (
     <div className="blocks">
+      {pending.urgent.length > 0 && (
+        <section className="card block block--urgent">
+          <header className="block__head">
+            <div>
+              <h2 className="block__title">Urgente</h2>
+              <p className="block__sub">Cocina o Sala lo marcaron como urgente. Resuélvelo primero.</p>
+            </div>
+          </header>
+          <ul className="rows">
+            {pending.urgent.map((row) => (
+              <CheckRow key={row.key} row={row} onConfirm={onConfirm} showSupplier />
+            ))}
+          </ul>
+        </section>
+      )}
+
       {pending.unassigned.length > 0 && (
         <section className="card block block--unassigned">
           <header className="block__head">
@@ -75,6 +91,7 @@ function Detail({ row }: { row: PendingRow }) {
             {formatQty(i.quantity)} {row.unit}
           </span>
           <span className="muted">{when(i.createdAt)}</span>
+          {i.urgent && <span className="pill pill--urgent">Urgente</span>}
           {i.restored && <span className="pill pill--restored">Restaurado</span>}
         </li>
       ))}
@@ -82,7 +99,16 @@ function Detail({ row }: { row: PendingRow }) {
   );
 }
 
-function CheckRow({ row, onConfirm }: { row: PendingRow; onConfirm: (row: PendingRow) => Promise<void> }) {
+function CheckRow({
+  row,
+  onConfirm,
+  showSupplier = false,
+}: {
+  row: PendingRow;
+  onConfirm: (row: PendingRow) => Promise<void>;
+  /** En el bloque Urgente cada fila indica dónde comprarla. */
+  showSupplier?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const label = `${row.productName}, ${formatQty(row.quantity)} ${row.unit}`;
@@ -103,7 +129,19 @@ function CheckRow({ row, onConfirm }: { row: PendingRow; onConfirm: (row: Pendin
             setBusy(false);
           }}
         />
-        <span className="row__product">{row.productName}</span>
+        <span className="row__product">
+          {row.productName}
+          {showSupplier && (
+            <span className="row__supplier">
+              {row.supplierName}
+              {row.supplierPhone && (
+                <a className="row__call" href={`tel:${row.supplierPhone.replace(/[^\d+]/g, '')}`}>
+                  Llamar
+                </a>
+              )}
+            </span>
+          )}
+        </span>
         <button
           type="button"
           className="row__qty"
@@ -137,7 +175,10 @@ function UnassignedRow({
   return (
     <li className="row">
       <div className="row__main">
-        <span className="row__product">{row.productName}</span>
+        <span className="row__product">
+          {row.productName}
+          {row.urgent && <span className="pill pill--urgent row__badge">Urgente</span>}
+        </span>
         <span className="row__qty row__qty--static">
           {formatQty(row.quantity)} {row.unit}
         </span>
