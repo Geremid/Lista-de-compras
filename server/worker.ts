@@ -11,6 +11,7 @@ import { httpServerHandler } from 'cloudflare:node';
 import postgres from 'postgres';
 import { createApp } from './app.ts';
 import { readConfig } from './config.ts';
+import { describeDbError } from './db-error.ts';
 import { migrate, scopedDb, wrapPostgres, type Db } from './db.ts';
 
 interface Env {
@@ -43,15 +44,16 @@ export default {
     const url = env.HYPERDRIVE?.connectionString ?? config.databaseUrl;
     if (!url) return json(503, 'Falta DATABASE_URL en la configuración del Worker.');
 
-    const sql = postgres(url, {
-      prepare: Boolean(env.HYPERDRIVE), // el pooler de Supabase no admite sentencias preparadas
-      max: 1,
-      fetch_types: false,
-      connect_timeout: 10,
-      onnotice: () => {},
-    });
-    const db = wrapPostgres(sql);
+    let sql: ReturnType<typeof postgres> | undefined;
     try {
+      sql = postgres(url, {
+        prepare: Boolean(env.HYPERDRIVE), // el pooler de Supabase no admite sentencias preparadas
+        max: 1,
+        fetch_types: false,
+        connect_timeout: 10,
+        onnotice: () => {},
+      });
+      const db = wrapPostgres(sql);
       return await current.run(db, async () => {
         // Una vez por instancia: crea o actualiza las tablas si hace falta.
         if (!migrated) {
@@ -61,10 +63,14 @@ export default {
         return express.fetch!(request as never, env as never, ctx as never) as Promise<Response>;
       });
     } catch (err) {
-      console.error(err);
-      return json(503, 'El servidor no pudo conectarse a la base de datos.');
+      const problem = describeDbError(err, url);
+      console.error('Base de datos:', problem.code, problem.detail);
+      return Response.json(
+        { error: 'El servidor no pudo conectarse a la base de datos.', ...problem },
+        { status: 503 },
+      );
     } finally {
-      ctx.waitUntil(sql.end({ timeout: 5 }));
+      if (sql) ctx.waitUntil(sql.end({ timeout: 5 }));
     }
   },
 };
