@@ -65,10 +65,12 @@ describe('accesos', () => {
 });
 
 describe('catálogo inicial', () => {
-  test('una base nueva empieza sin lugares de compra ni productos', () => {
+  test('una base nueva empieza sin productos y solo con la Tienda por defecto', () => {
     const fresh = openDb(':memory:');
     const count = (t: string) => (fresh.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
-    assert.equal(count('suppliers'), 0);
+    assert.deepEqual(fresh.prepare('SELECT id, name FROM suppliers').all().map((r) => ({ ...r })), [
+      { id: 'sup-default', name: 'Tienda por defecto' },
+    ]);
     assert.equal(count('products'), 0);
     fresh.close();
   });
