@@ -1,14 +1,16 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { EventEmitter } from 'node:events';
-import { ROLES, UNITS, transaction, type Area, type Db, type Role, SUPPLIER_ORDER } from './db.ts';
+import { ROLES, SUPPLIER_ORDER, UNITS, type Area, type Db, type Role } from './db.ts';
 import { HttpError, requireRole, roleOf, type Authed, type LiveEvent } from './http.ts';
+import { createNotifier, REALTIME_CHANNEL, REALTIME_EVENT, type RealtimeConfig } from './live.ts';
 import { displayName, normalizeName, parseQuantityMilli } from './normalize.ts';
 import { ownerRoutes } from './owner.ts';
 
 export interface AppConfig {
   /** Contraseña del Panel de Compras (rol dueño). Cocina y Sala entran sin contraseña. */
   ownerCode: string;
+  /** Supabase Realtime para los avisos en vivo. Sin él se usa SSE (solo en la PC). */
+  realtime?: RealtimeConfig | null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,15 +31,16 @@ interface ContributionRow {
   supplierId: string | null;
   supplierName: string | null;
   status: 'pending' | 'completed';
-  restored: number;
+  restored: boolean;
   urgent: number;
   createdAt: string;
 }
 
+// Postgres pasa a minúsculas los nombres sin comillas: los alias van entre comillas.
 const CONTRIBUTION_SELECT = `
-  SELECT c.id, c.area, c.product_id AS productId, p.name AS productName, c.unit,
-         c.quantity_milli AS quantityMilli, c.supplier_id AS supplierId, s.name AS supplierName,
-         c.status, c.restored_from_item IS NOT NULL AS restored, c.urgent, c.created_at AS createdAt
+  SELECT c.id, c.area, c.product_id AS "productId", p.name AS "productName", c.unit,
+         c.quantity_milli AS "quantityMilli", c.supplier_id AS "supplierId", s.name AS "supplierName",
+         c.status, c.restored_from_item IS NOT NULL AS restored, c.urgent, c.created_at AS "createdAt"
   FROM contributions c
   JOIN products p ON p.id = c.product_id
   LEFT JOIN suppliers s ON s.id = c.supplier_id`;
@@ -49,25 +52,31 @@ function toApi(row: ContributionRow) {
 
 export function createApp(db: Db, config: AppConfig) {
   const app = express();
-  const bus = new EventEmitter();
-  bus.setMaxListeners(0);
-  const emit = (event: LiveEvent) => bus.emit('event', event);
+  const { bus, emit } = createNotifier(config.realtime ?? null);
 
   app.use(express.json({ limit: '20kb' }));
 
-  const findSession = db.prepare('SELECT role FROM sessions WHERE token = ?');
-
-  function auth(req: Request, _res: Response, next: NextFunction) {
+  async function auth(req: Request, _res: Response, next: NextFunction) {
     const header = req.get('authorization') ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : String(req.query.token ?? '');
-    const row = token ? (findSession.get(token) as { role: Role } | undefined) : undefined;
+    const row = token ? await db.get<{ role: Role }>('SELECT role FROM sessions WHERE token = $1', [token]) : undefined;
     if (!row) return next(new HttpError(401, 'Sesión no válida. Vuelve a ingresar.'));
     (req as Authed).role = row.role;
     next();
   }
 
+  // ---- Configuración pública para el navegador ---------------------------
+  // Dice cómo escuchar los avisos en vivo. La clave anon de Supabase es pública.
+  app.get('/api/config', (_req, res) => {
+    res.json({
+      realtime: config.realtime
+        ? { url: config.realtime.url, anonKey: config.realtime.anonKey, channel: REALTIME_CHANNEL, event: REALTIME_EVENT }
+        : null,
+    });
+  });
+
   // ---- Sesión -------------------------------------------------------------
-  app.post('/api/session', (req, res) => {
+  app.post('/api/session', async (req, res) => {
     const { code } = req.body ?? {};
     const role = req.body?.role ?? req.body?.area; // "area" se mantiene por compatibilidad
     if (!ROLES.includes(role)) throw new HttpError(400, 'Acceso no válido.');
@@ -77,11 +86,11 @@ export function createApp(db: Db, config: AppConfig) {
       throw new HttpError(401, 'Contraseña incorrecta.');
     }
     const token = randomBytes(24).toString('base64url');
-    db.prepare('INSERT INTO sessions (token, role, created_at) VALUES (?, ?, ?)').run(
+    await db.run('INSERT INTO sessions (token, role, created_at) VALUES ($1, $2, $3)', [
       token,
       role,
       new Date().toISOString(),
-    );
+    ]);
     res.status(201).json({ token, role });
   });
 
@@ -90,26 +99,23 @@ export function createApp(db: Db, config: AppConfig) {
   });
 
   // ---- Catálogo (lectura para todos) -------------------------------------
-  app.get('/api/catalog', auth, (req, res) => {
-    const products = db
-      .prepare(
-        `SELECT p.id, p.name, p.supplier_id AS supplierId, s.name AS supplierName, p.default_unit AS defaultUnit
-         FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
-         WHERE p.deleted_at IS NULL
-         ORDER BY p.name COLLATE NOCASE`,
-      )
-      .all();
+  app.get('/api/catalog', auth, async (req, res) => {
+    const products = await db.all(
+      `SELECT p.id, p.name, p.supplier_id AS "supplierId", s.name AS "supplierName", p.default_unit AS "defaultUnit"
+       FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id
+       WHERE p.deleted_at IS NULL
+       ORDER BY lower(p.name)`,
+    );
     // Los teléfonos solo los ve el dueño.
     const cols = roleOf(req) === 'dueno' ? 'id, name, phone' : 'id, name';
-    const suppliers = db.prepare(`SELECT ${cols} FROM suppliers ORDER BY ${SUPPLIER_ORDER}`).all();
+    const suppliers = await db.all(`SELECT ${cols} FROM suppliers ORDER BY ${SUPPLIER_ORDER}`);
     res.json({ units: UNITS, products, suppliers });
   });
 
   // ---- Aportes de Cocina y Sala -------------------------------------------
-  const getContribution = db.prepare(`${CONTRIBUTION_SELECT} WHERE c.id = ?`);
   const workers = requireRole('cocina', 'sala');
 
-  app.post('/api/contributions', auth, workers, (req, res) => {
+  app.post('/api/contributions', auth, workers, async (req, res) => {
     const area = roleOf(req) as Area;
     const { id, productId, productName, unit, quantity } = req.body ?? {};
     const urgent = req.body?.urgent === true ? 1 : 0;
@@ -119,71 +125,74 @@ export function createApp(db: Db, config: AppConfig) {
     if (quantityMilli === null) throw new HttpError(400, 'La cantidad debe ser un número mayor que cero.');
     if (!UNITS.includes(unit)) throw new HttpError(400, 'Unidad no válida.');
 
+    /** Reintento del mismo envío: devolver lo ya guardado sin duplicar, si los datos coinciden. */
+    const sameAsExisting = (existing: ContributionRow) => {
+      const sameProduct = productId
+        ? existing.productId === productId
+        : normalizeName(existing.productName) === normalizeName(String(productName ?? ''));
+      const same =
+        existing.area === area &&
+        sameProduct &&
+        existing.unit === unit &&
+        existing.quantityMilli === quantityMilli &&
+        existing.urgent === urgent;
+      if (!same) throw new HttpError(409, 'Este envío ya se registró con otros datos.');
+      return { row: existing, created: false };
+    };
+
     let catalogChanged = false;
-    const result = transaction(db, () => {
-      // Reintento del mismo envío: devolver lo ya guardado sin duplicar.
-      const existing = getContribution.get(id) as unknown as ContributionRow | undefined;
-      if (existing) {
-        const sameProduct = productId
-          ? existing.productId === productId
-          : normalizeName(existing.productName) === normalizeName(String(productName ?? ''));
-        const same =
-          existing.area === area &&
-          sameProduct &&
-          existing.unit === unit &&
-          existing.quantityMilli === quantityMilli &&
-          existing.urgent === urgent;
-        if (!same) throw new HttpError(409, 'Este envío ya se registró con otros datos.');
-        return { row: existing, created: false };
-      }
+    const result = await db.transaction(async (tx) => {
+      const getContribution = (cid: string) => tx.get<ContributionRow>(`${CONTRIBUTION_SELECT} WHERE c.id = $1`, [cid]);
+      const existing = await getContribution(id);
+      if (existing) return sameAsExisting(existing);
 
       let product: { id: string; supplier_id: string | null } | undefined;
       if (typeof productId === 'string' && productId) {
-        product = db.prepare('SELECT id, supplier_id FROM products WHERE id = ? AND deleted_at IS NULL').get(productId) as typeof product;
+        product = await tx.get('SELECT id, supplier_id FROM products WHERE id = $1 AND deleted_at IS NULL', [productId]);
         if (!product) throw new HttpError(400, 'El producto ya no existe. Actualiza la lista.');
       } else {
         const name = typeof productName === 'string' ? productName.replace(/\s+/g, ' ').trim() : '';
         if (name.length < 2 || name.length > 60) throw new HttpError(400, 'Escribe el nombre del producto.');
         const norm = normalizeName(name);
-        product = db.prepare('SELECT id, supplier_id FROM products WHERE name_norm = ?').get(norm) as typeof product;
-        if (!product) {
-          // Producto nuevo: queda sin proveedor, en "Por asignar" para el dueño.
-          const newId = `prod-${randomUUID()}`;
-          db.prepare('INSERT INTO products (id, name, name_norm, created_at) VALUES (?, ?, ?, ?)').run(
-            newId,
-            displayName(name),
-            norm,
-            new Date().toISOString(),
-          );
-          product = { id: newId, supplier_id: null };
-          catalogChanged = true;
-        }
+        // Producto nuevo: queda sin proveedor, en "Por asignar" para el dueño.
+        // ON CONFLICT: si otra área lo crea al mismo tiempo, se usa el suyo.
+        const inserted = await tx.run(
+          'INSERT INTO products (id, name, name_norm, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (name_norm) DO NOTHING',
+          [`prod-${randomUUID()}`, displayName(name), norm, new Date().toISOString()],
+        );
+        catalogChanged = inserted > 0;
+        product = await tx.get('SELECT id, supplier_id FROM products WHERE name_norm = $1', [norm]);
       }
 
-      db.prepare(
+      // ON CONFLICT: un reintento que llega mientras el primero aún se guarda no falla.
+      const inserted = await tx.run(
         `INSERT INTO contributions (id, area, product_id, unit, quantity_milli, supplier_id, urgent, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, area, product.id, unit, quantityMilli, product.supplier_id, urgent, new Date().toISOString());
-      return { row: getContribution.get(id) as unknown as ContributionRow, created: true };
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING`,
+        [id, area, product!.id, unit, quantityMilli, product!.supplier_id, urgent, new Date().toISOString()],
+      );
+      const row = (await getContribution(id))!;
+      return inserted > 0 ? { row, created: true } : sameAsExisting(row);
     });
 
     // Se avisa solo después del COMMIT, para que nadie lea un dato a medio guardar.
-    if (catalogChanged) emit({ type: 'catalog.changed' });
-    if (result.created) emit({ type: 'contribution.created', area });
+    if (catalogChanged) await emit({ type: 'catalog.changed' });
+    if (result.created) await emit({ type: 'contribution.created', area });
     res.status(result.created ? 201 : 200).json({ contribution: toApi(result.row), duplicate: !result.created });
   });
 
-  app.get('/api/contributions/mine', auth, workers, (req, res) => {
-    const rows = db
-      .prepare(`${CONTRIBUTION_SELECT} WHERE c.area = ? ORDER BY c.created_at DESC LIMIT 30`)
-      .all(roleOf(req)) as unknown as ContributionRow[];
+  app.get('/api/contributions/mine', auth, workers, async (req, res) => {
+    const rows = await db.all<ContributionRow>(
+      `${CONTRIBUTION_SELECT} WHERE c.area = $1 ORDER BY c.created_at DESC LIMIT 30`,
+      [roleOf(req)],
+    );
     res.json({ contributions: rows.map(toApi) });
   });
 
   // ---- Panel del dueño ----------------------------------------------------
   ownerRoutes(app, db, { auth, emit });
 
-  // ---- Tiempo real (Server-Sent Events) ----------------------------------
+  // ---- Tiempo real en la PC (Server-Sent Events) -------------------------
+  // En Vercel no se usa: el navegador escucha Supabase Realtime (ver /api/config).
   app.get('/api/events', auth, (req, res) => {
     res.set({
       'Content-Type': 'text/event-stream',

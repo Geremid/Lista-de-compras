@@ -164,6 +164,7 @@ export const api = {
   deleteSupplier: (id: string) =>
     request<{ movedPending: number }>(`/api/suppliers/${encodeURIComponent(id)}`, undefined, 'DELETE'),
   deleteProduct: (id: string) => request<{ deleted: true }>(`/api/products/${encodeURIComponent(id)}`, undefined, 'DELETE'),
+  config: () => request<{ realtime: unknown }>('/api/config'),
   eventsUrl: () => `/api/events?token=${encodeURIComponent(session.token ?? '')}`,
 };
 

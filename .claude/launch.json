@@ -21,7 +21,7 @@
       "env": {
         "WEB_PORT": "5174",
         "API_PORT": "3002",
-        "DATABASE_PATH": "data/prueba.db"
+        "DATA_DIR": "data/pglite-prueba"
       }
     }
   ]

@@ -1,24 +1,28 @@
-import { existsSync } from 'node:fs';
-import { clearOrdersAndProducts, openDb } from './db.ts';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { clearOrdersAndProducts } from './db.ts';
+import { describeDb, openConfiguredDb, readConfig } from './config.ts';
 
 /**
  * Deja la base en cero: borra pedidos, compras y productos; conserva los lugares
- * de compra. Antes guarda una copia completa en data/respaldo-<fecha>.db.
- * Se puede correr con el servidor encendido; las pantallas se ponen al día al recargar.
+ * de compra. Antes guarda una copia de todo en data/respaldo-<fecha>.json.
+ * Usa la misma base que la app: con DATABASE_URL en .env limpia la de Supabase.
  */
-const path = process.env.DATABASE_PATH ?? 'data/pedidos.db';
-if (!existsSync(path)) {
-  console.log(`No existe ${path}; no hay nada que limpiar.`);
-  process.exit(0);
-}
+const config = readConfig();
+const db = await openConfiguredDb(config);
 
-const db = openDb(path);
+const backup: Record<string, unknown[]> = {};
+for (const table of ['suppliers', 'products', 'contributions', 'purchases', 'purchase_items']) {
+  backup[table] = await db.all(`SELECT * FROM ${table}`);
+}
 // Hora local, ej. 20261213-220555.
 const stamp = new Date().toLocaleString('sv-SE').replace(/[-:]/g, '').replace(' ', '-');
-const backup = `data/respaldo-${stamp}.db`;
-db.exec(`VACUUM INTO '${backup.replace(/'/g, "''")}'`);
-const deleted = clearOrdersAndProducts(db);
-db.close();
+mkdirSync('data', { recursive: true });
+const file = `data/respaldo-${stamp}.json`;
+writeFileSync(file, JSON.stringify(backup, null, 2));
 
-console.log(`Respaldo guardado en ${backup}`);
+const deleted = await clearOrdersAndProducts(db);
+await db.close();
+
+console.log(`Base: ${describeDb(config)}`);
+console.log(`Respaldo guardado en ${file}`);
 console.log('Borrado:', deleted);
