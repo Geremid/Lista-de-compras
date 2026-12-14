@@ -17,8 +17,9 @@
     "test": "node --test \"server/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "test:postgres": "node scripts/test-postgres.ts",
-    "build:vercel": "node scripts/build-vercel.ts",
-    "importar": "node --env-file-if-exists=.env scripts/importar-sqlite.ts"
+    "importar": "node --env-file-if-exists=.env scripts/importar-sqlite.ts",
+    "deploy": "vite build && wrangler deploy",
+    "dev:cloudflare": "vite build && wrangler dev"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
@@ -29,6 +30,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
     "@electric-sql/pglite-socket": "^0.3.4",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
@@ -38,6 +40,7 @@
     "concurrently": "^10.1.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
   }
 }

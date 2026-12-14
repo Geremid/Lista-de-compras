@@ -18,7 +18,7 @@ const RESYNC_MS = 60_000;
 
 /**
  * Escucha los cambios confirmados por el servidor:
- * - En internet, por Supabase Realtime (el servidor de Vercel no mantiene conexiones).
+ * - En internet, por Supabase Realtime (el servidor en Cloudflare no mantiene conexiones).
  * - En la PC, por SSE desde nuestro propio servidor.
  * Al (re)conectar, al volver a la app y cada minuto llama a onSync para recargar
  * todo desde la base: un celular que estuvo bloqueado se pone al día solo.

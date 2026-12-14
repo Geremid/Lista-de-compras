@@ -1,6 +1,6 @@
 /**
  * Base de datos Postgres.
- * - En internet (Vercel): Supabase, con DATABASE_URL.
+ * - En internet (Cloudflare Workers): Supabase, con DATABASE_URL.
  * - En la PC y en las pruebas: PGlite, un Postgres que corre dentro de Node, sin cuentas.
  * Las consultas usan parámetros $1, $2… y funcionan igual en los dos.
  */
@@ -127,7 +127,7 @@ const MIGRATIONS = [SCHEMA_V1];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
 /**
- * Aplica las migraciones pendientes. El candado evita que dos instancias de Vercel
+ * Aplica las migraciones pendientes. El candado evita que dos instancias del servidor
  * que arrancan a la vez migren al mismo tiempo.
  */
 export async function migrate(db: Db): Promise<void> {
@@ -164,15 +164,29 @@ export async function openDb(options: { url?: string; dir?: string } = {}): Prom
 
 async function openPostgres(url: string): Promise<Db> {
   const { default: postgres } = await import('postgres');
-  const sql = postgres(url, {
-    // El pooler de Supabase (puerto 6543) no admite sentencias preparadas.
-    prepare: false,
-    max: Number(process.env.PG_MAX ?? 3),
-    idle_timeout: 20,
-    connect_timeout: 10,
-    onnotice: () => {},
-  });
-  type Runner = { unsafe: typeof sql.unsafe };
+  return wrapPostgres(
+    postgres(url, {
+      // El pooler de Supabase (puerto 6543) no admite sentencias preparadas.
+      prepare: false,
+      max: Number(process.env.PG_MAX ?? 3),
+      idle_timeout: 20,
+      connect_timeout: 10,
+      onnotice: () => {},
+    }),
+  );
+}
+
+/** Lo mínimo de postgres.js que se usa (así sirve igual en Node y en Cloudflare). */
+interface PostgresLike {
+  unsafe(text: string, params?: never[]): Promise<ArrayLike<unknown> & Iterable<unknown> & { count: number }>;
+  begin<T>(fn: (tx: PostgresLike) => Promise<T>): Promise<T>;
+  end(options?: { timeout?: number }): Promise<void>;
+}
+
+/** Convierte una conexión de postgres.js en nuestra interfaz Db. */
+export function wrapPostgres(sqlClient: unknown): Db {
+  const sql = sqlClient as PostgresLike;
+  type Runner = Pick<PostgresLike, 'unsafe'>;
   const wrap = (q: Runner): Sql => ({
     all: async (text, params = []) => [...(await q.unsafe(text, params as never[]))] as never[],
     get: async (text, params = []) => (await q.unsafe(text, params as never[]))[0] as never,
@@ -180,11 +194,26 @@ async function openPostgres(url: string): Promise<Db> {
   });
   return {
     ...wrap(sql),
-    transaction: (fn) => sql.begin((tx) => fn(wrap(tx as unknown as Runner))) as never,
+    transaction: (fn) => sql.begin((tx) => fn(wrap(tx))) as never,
     exec: async (text) => {
       await sql.unsafe(text);
     },
     close: () => sql.end({ timeout: 5 }),
+  };
+}
+
+/**
+ * Db que en cada llamada usa la conexión que devuelve current(). En Cloudflare cada
+ * petición tiene su propia conexión (Workers no deja compartirlas entre peticiones).
+ */
+export function scopedDb(current: () => Db): Db {
+  return {
+    all: (text, params) => current().all(text, params),
+    get: (text, params) => current().get(text, params),
+    run: (text, params) => current().run(text, params),
+    transaction: (fn) => current().transaction(fn),
+    exec: (text) => current().exec(text),
+    close: () => current().close(),
   };
 }
 

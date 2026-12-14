@@ -1,13 +1,14 @@
-# Publicar la app en internet (Vercel + Supabase)
+# Publicar la app en internet (Cloudflare + Supabase)
 
-Al terminar, la app tendrá una dirección como `https://lista-de-compras.vercel.app`
+Al terminar, la app tendrá una dirección como `https://pedidos-restaurante.tu-nombre.workers.dev`
 que funciona con el Wi‑Fi del restaurante o con los datos del celular.
 
 - **Supabase** guarda los datos (pedidos, catálogo, historial) y manda los avisos en vivo.
-- **Vercel** publica la web y el servidor.
+- **Cloudflare Workers** publica la web y el servidor. Su plan gratis permite uso comercial
+  (100.000 peticiones al día, de sobra para el restaurante).
 
 Las tablas se crean solas la primera vez que se abre la app. Tú solo creas las cuentas
-y copias tres valores de Supabase a Vercel.
+y copias tres valores de Supabase a Cloudflare.
 
 ## 1. Supabase: la base de datos
 
@@ -27,23 +28,30 @@ y copias tres valores de Supabase a Vercel.
    (*Private channels only*), déjala **desactivada**. Los avisos de la app usan un canal público
    que solo dice "algo cambió", sin datos.
 
-## 2. Vercel: la publicación
+## 2. Cloudflare: la publicación
 
-1. Entra a https://vercel.com con tu cuenta de GitHub.
-2. **Add New… → Project** → busca **Lista-de-compras** → **Import**.
-3. **Framework Preset:** déjalo en **Other**. No cambies los comandos: los toma de `vercel.json`.
-4. Abre **Environment Variables** y agrega:
+1. Entra a https://dash.cloudflare.com y crea una cuenta gratis.
+2. En el menú: **Workers & Pages** → **Create** → **Import a repository**.
+3. Conecta tu cuenta de **GitHub** y elige el repositorio **Lista-de-compras**.
+4. En la configuración:
+   - **Project name:** `pedidos-restaurante` (debe ser este nombre, igual que en `wrangler.jsonc`).
+   - **Build command:** `npm run build`
+   - **Deploy command:** `npx wrangler deploy`
+   - Pulsa **Create and deploy** y espera 1-2 minutos.
+5. Cuando termine, entra al Worker → **Settings** → **Variables and Secrets** → **Add**:
 
-   | Nombre | Valor |
-   |---|---|
-   | `DATABASE_URL` | la dirección del paso 1.3 |
-   | `SUPABASE_URL` | la Project URL |
-   | `SUPABASE_ANON_KEY` | la clave anon / publishable |
-   | `CODIGO_PANEL` | `000` |
+   | Tipo | Nombre | Valor |
+   |---|---|---|
+   | **Secret** | `DATABASE_URL` | la dirección del paso 1.3 |
+   | Text | `SUPABASE_URL` | la Project URL |
+   | Text | `SUPABASE_ANON_KEY` | la clave anon / publishable |
+   | Text | `CODIGO_PANEL` | `000` |
 
-5. Pulsa **Deploy** y espera 1-2 minutos. Vercel te da la dirección de la app.
+   Pulsa **Deploy** para guardarlas.
+6. La dirección de la app aparece arriba, en **Domains & Routes** (termina en `.workers.dev`).
 
-Cada vez que se fusiona un PR en `main`, Vercel vuelve a publicar solo.
+Cada vez que se fusiona un PR en `main`, Cloudflare vuelve a publicar solo.
+Las variables se conservan entre publicaciones.
 
 ## 3. Probar
 
@@ -68,10 +76,13 @@ Si quieres subir los lugares y productos que cargaste en tu PC:
 
 ## Si algo falla
 
-- **La app dice "El servidor no pudo conectarse a la base de datos":** revisa `DATABASE_URL`
-  en Vercel (contraseña correcta, puerto `6543`). Tras cambiar una variable, en Vercel ve a
-  **Deployments → … → Redeploy**.
+- **La app dice "Falta DATABASE_URL" o "no pudo conectarse a la base de datos":** revisa
+  `DATABASE_URL` en **Settings → Variables and Secrets** (contraseña correcta, puerto `6543`).
 - **Los pedidos no aparecen solos en el Panel:** revisa `SUPABASE_URL` y `SUPABASE_ANON_KEY`.
   Mientras tanto, la app se pone al día al volver a abrirla y cada minuto.
+- **Ver errores:** en el Worker, pestaña **Logs**.
 - **Supabase pausó el proyecto:** en el plan gratis ocurre tras 7 días sin uso. Entra a
   supabase.com y pulsa **Restore project**. Con uso diario no pasa.
+- **La app se siente lenta:** Cloudflare ofrece **Hyperdrive** (gratis), que mantiene abierta la
+  conexión con Supabase. El servidor ya lo admite; activarlo requiere agregar su identificador
+  en `wrangler.jsonc`.

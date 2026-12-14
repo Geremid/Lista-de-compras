@@ -192,7 +192,7 @@ export function createApp(db: Db, config: AppConfig) {
   ownerRoutes(app, db, { auth, emit });
 
   // ---- Tiempo real en la PC (Server-Sent Events) -------------------------
-  // En Vercel no se usa: el navegador escucha Supabase Realtime (ver /api/config).
+  // En Cloudflare no se usa: el navegador escucha Supabase Realtime (ver /api/config).
   app.get('/api/events', auth, (req, res) => {
     res.set({
       'Content-Type': 'text/event-stream',

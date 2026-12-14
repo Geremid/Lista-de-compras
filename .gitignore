@@ -5,7 +5,8 @@ data/*.db-*
 .env
 *.log
 
-# Base local (PGlite), respaldos y salida de Vercel
+# Base local (PGlite), respaldos y archivos de Cloudflare
 data/pglite*/
 data/respaldo-*.json
-.vercel/
+.wrangler/
+.dev.vars

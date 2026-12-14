@@ -20,13 +20,13 @@ Lineamientos para implementar la primera versión con Codex.
 |---|---|---|
 | v0.1 · Vista del trabajador | Ingreso por área (Cocina / Sala), búsqueda en el catálogo, producto nuevo "Por asignar", cantidad decimal + unidad, Agregar con confirmación del servidor, reintento sin duplicados, lista de últimos pedidos en vivo | ✅ |
 | v0.2 · Panel del dueño | Pendientes por proveedor con suma de aportes y detalle por área, Por asignar, checklist con confirmación verificada en el servidor, Últimos completados, No llegó · Restaurar (una sola vez), catálogo editable con teléfono y botón Llamar. Pedidos **urgentes**: Cocina y Sala los marcan y aparecen primero en el panel | ✅ |
-| v0.4 · En internet | Base de datos en **Supabase** (Postgres), avisos en vivo con Supabase Realtime y publicación en **Vercel**. Guía paso a paso en [DESPLIEGUE.md](DESPLIEGUE.md) | ✅ |
+| v0.4 · En internet | Base de datos en **Supabase** (Postgres), avisos en vivo con Supabase Realtime y publicación en **Cloudflare Workers** (plan gratis, permite uso comercial). Guía paso a paso en [DESPLIEGUE.md](DESPLIEGUE.md) | ✅ |
 | v0.3 · Mejoras de catálogo | **Tienda por defecto** (siempre primera, no se elimina), eliminar lugares y productos con confirmación (botón ✕ rojo), formularios de alta al inicio del Catálogo | ✅ |
 
 ## Stack
 
 - **Web:** React 19 + TypeScript + Vite (`web/`), pensada para celular.
-- **API:** Node 24 + Express (`server/`). TypeScript se ejecuta directo con Node, sin compilar. En Vercel corre como una función (`server/vercel.ts`, empaquetada por `scripts/build-vercel.ts`).
+- **API:** Node 24 + Express (`server/`). TypeScript se ejecuta directo con Node, sin compilar. En internet corre como un **Cloudflare Worker** (`server/worker.ts`, configurado en `wrangler.jsonc`); la web la entrega Cloudflare directamente.
 - **Base:** Postgres. En internet, **Supabase** (`DATABASE_URL`). En la PC y en las pruebas, **PGlite** (Postgres dentro de Node, en `data/pglite`), sin cuentas ni instalación.
 - **Tiempo real:** en internet, **Supabase Realtime**; en la PC, Server-Sent Events (`/api/events`). Además cada pantalla se pone al día al volver a la app y cada minuto.
 
@@ -58,6 +58,7 @@ Producción en una sola máquina: `npm run build` y luego `npm start` (la API en
 ```powershell
 npm test               # pruebas de la API con PGlite
 npm run test:postgres  # las mismas, con el conector de Postgres que usa Supabase
+npm run dev:cloudflare # la app tal como corre en Cloudflare (necesita DATABASE_URL en .dev.vars)
 npm run typecheck # tipos de web y servidor
 ```
 

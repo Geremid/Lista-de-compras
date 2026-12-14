@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
 import { describeDb, openConfiguredDb, readConfig } from './config.ts';
 
-// Servidor para la PC (npm run dev / npm start). En internet se usa server/vercel.ts.
+// Servidor para la PC (npm run dev / npm start). En internet se usa server/worker.ts (Cloudflare).
 const port = Number(process.env.API_PORT ?? 3001);
 const config = readConfig();
 const db = await openConfiguredDb(config);

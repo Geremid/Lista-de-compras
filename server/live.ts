@@ -16,7 +16,7 @@ export interface RealtimeConfig {
  * Avisa a las pantallas abiertas que algo cambió. Los avisos no llevan datos:
  * cada pantalla vuelve a pedirlos a la API con su propia sesión.
  * - En la PC: por SSE (/api/events), con un EventEmitter en memoria.
- * - En Vercel: por Supabase Realtime (broadcast), porque allí no hay un servidor
+ * - En Cloudflare: por Supabase Realtime (broadcast), porque allí no hay un servidor
  *   encendido que mantenga conexiones abiertas.
  */
 export function createNotifier(realtime: RealtimeConfig | null) {
@@ -27,7 +27,7 @@ export function createNotifier(realtime: RealtimeConfig | null) {
     bus.emit('event', event);
     if (!realtime) return;
     try {
-      // Se espera la respuesta: en Vercel la función se congela al terminar la petición.
+      // Se espera la respuesta: en Cloudflare el Worker termina al responder.
       const res = await fetch(`${realtime.url}/realtime/v1/api/broadcast`, {
         method: 'POST',
         headers: {

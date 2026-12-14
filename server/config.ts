@@ -2,7 +2,7 @@ import { openDb, type Db } from './db.ts';
 import type { AppConfig } from './app.ts';
 
 /**
- * Configuración desde variables de entorno (.env en la PC, panel de Vercel en internet).
+ * Configuración desde variables de entorno (.env en la PC, panel de Cloudflare en internet).
  * - DATABASE_URL: base de Supabase. Sin ella se usa PGlite en DATA_DIR (data/pglite).
  * - SUPABASE_URL y SUPABASE_ANON_KEY: avisos en vivo con Supabase Realtime.
  * - CODIGO_PANEL: contraseña del Panel de Compras (000 si no se indica).
