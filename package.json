@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,magenta \"npm:dev:api\" \"npm:dev:web\"",
@@ -15,21 +15,32 @@
     "start": "node --env-file-if-exists=.env server/index.ts",
     "limpiar": "node --env-file-if-exists=.env server/limpiar-cli.ts",
     "test": "node --test \"server/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:postgres": "node scripts/test-postgres.ts",
+    "importar": "node --env-file-if-exists=.env scripts/importar-sqlite.ts",
+    "deploy": "vite build && wrangler deploy",
+    "dev:cloudflare": "vite build && wrangler dev"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@supabase/supabase-js": "^2.120.0",
     "express": "^5.3.0",
+    "postgres": "^4.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
+    "@electric-sql/pglite-socket": "^0.3.4",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
   }
 }

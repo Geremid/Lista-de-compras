@@ -4,3 +4,9 @@ data/*.db
 data/*.db-*
 .env
 *.log
+
+# Base local (PGlite), respaldos y archivos de Cloudflare
+data/pglite*/
+data/respaldo-*.json
+.wrangler/
+.dev.vars

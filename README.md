@@ -20,20 +20,21 @@ Lineamientos para implementar la primera versión con Codex.
 |---|---|---|
 | v0.1 · Vista del trabajador | Ingreso por área (Cocina / Sala), búsqueda en el catálogo, producto nuevo "Por asignar", cantidad decimal + unidad, Agregar con confirmación del servidor, reintento sin duplicados, lista de últimos pedidos en vivo | ✅ |
 | v0.2 · Panel del dueño | Pendientes por proveedor con suma de aportes y detalle por área, Por asignar, checklist con confirmación verificada en el servidor, Últimos completados, No llegó · Restaurar (una sola vez), catálogo editable con teléfono y botón Llamar. Pedidos **urgentes**: Cocina y Sala los marcan y aparecen primero en el panel | ✅ |
+| v0.4 · En internet | Base de datos en **Supabase** (Postgres), avisos en vivo con Supabase Realtime y publicación en **Cloudflare Workers** (plan gratis, permite uso comercial). Guía paso a paso en [DESPLIEGUE.md](DESPLIEGUE.md) | ✅ |
 | v0.3 · Mejoras de catálogo | **Tienda por defecto** (siempre primera, no se elimina), eliminar lugares y productos con confirmación (botón ✕ rojo), formularios de alta al inicio del Catálogo | ✅ |
 
 ## Stack
 
 - **Web:** React 19 + TypeScript + Vite (`web/`), pensada para celular.
-- **API:** Node 24 + Express (`server/`). TypeScript se ejecuta directo con Node, sin compilar.
-- **Base:** SQLite integrado en Node (`node:sqlite`), archivo en `data/pedidos.db`. Sin servicios externos.
-- **Tiempo real:** Server-Sent Events (`/api/events`).
+- **API:** Node 24 + Express (`server/`). TypeScript se ejecuta directo con Node, sin compilar. En internet corre como un **Cloudflare Worker** (`server/worker.ts`, configurado en `wrangler.jsonc`); la web la entrega Cloudflare directamente.
+- **Base:** Postgres. En internet, **Supabase** (`DATABASE_URL`). En la PC y en las pruebas, **PGlite** (Postgres dentro de Node, en `data/pglite`), sin cuentas ni instalación.
+- **Tiempo real:** en internet, **Supabase Realtime**; en la PC, Server-Sent Events (`/api/events`). Además cada pantalla se pone al día al volver a la app y cada minuto.
 
 Las cantidades se guardan en milésimas enteras para que sumar aportes no acumule errores de redondeo.
 
 ## Cómo iniciar
 
-Requisitos: Node 24 o superior.
+Requisitos: Node 24. Para publicar en internet, ver [DESPLIEGUE.md](DESPLIEGUE.md).
 
 ```powershell
 npm install
@@ -45,16 +46,19 @@ npm run dev
 - Desde un celular en la misma red Wi‑Fi, abre la dirección "Network" que imprime Vite (ej. `http://192.168.1.20:5173`).
 - **Cocina** y **Sala** entran con un toque, sin contraseña. Solo pueden registrar pedidos de su área.
 - **Panel de Compras** pide contraseña: `000` (se cambia con `CODIGO_PANEL` en `.env`).
-- La base se actualiza sola al arrancar (migraciones versionadas); los pedidos existentes se conservan.
+- La base se crea y actualiza sola al arrancar (migraciones versionadas); los pedidos existentes se conservan.
+- ¿Tenías datos de la versión anterior (`data/pedidos.db`)? Con el servidor **apagado**, ejecuta `npm.cmd run importar` para copiarlos a la base nueva.
 - El catálogo empieza **sin productos**: cada producto se crea la primera vez que Cocina o Sala lo pide, y el Panel de Compras le asigna su lugar de compra (queda recordado). Los lugares de compra se agregan desde **Catálogo** en el Panel de Compras; la app empieza sin ninguno.
-- Para empezar de cero: `npm.cmd run limpiar`. Guarda un respaldo en `data/respaldo-<fecha>.db` y borra pedidos, compras y productos; conserva los lugares de compra.
+- Para empezar de cero: `npm.cmd run limpiar`. Guarda un respaldo en `data/respaldo-<fecha>.json` y borra pedidos, compras y productos; conserva los lugares de compra.
 
 Producción en una sola máquina: `npm run build` y luego `npm start` (la API entrega la web compilada en http://localhost:3001).
 
 ## Pruebas
 
 ```powershell
-npm test          # pruebas de la API (node:test)
+npm test               # pruebas de la API con PGlite
+npm run test:postgres  # las mismas, con el conector de Postgres que usa Supabase
+npm run dev:cloudflare # la app tal como corre en Cloudflare (necesita DATABASE_URL en .dev.vars)
 npm run typecheck # tipos de web y servidor
 ```
 
@@ -71,7 +75,7 @@ Cada navegador guarda una sola sesión por dirección, así que usa dos ventanas
 Para una segunda instancia con su propia base (sin tocar tus datos):
 
 ```powershell
-$env:WEB_PORT=5174; $env:API_PORT=3002; $env:DATABASE_PATH="data/prueba.db"; npm.cmd run dev:segunda
+$env:WEB_PORT=5174; $env:API_PORT=3002; $env:DATA_DIR="data/pglite-prueba"; npm.cmd run dev:segunda
 ```
 
 > En Windows, si PowerShell bloquea `npm` ("la ejecución de scripts está deshabilitada"), usa `npm.cmd`.

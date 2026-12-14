@@ -1,15 +1,11 @@
-import { test, describe, after, beforeEach } from 'node:test';
+import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from './app.ts';
-import { clearOrdersAndProducts, openDb, type Db } from './db.ts';
-import { addExampleProducts } from './test-fixtures.ts';
+import { clearOrdersAndProducts, migrate, SCHEMA_VERSION, type Db } from './db.ts';
+import { addExampleProducts, openTestDb, resetDb } from './test-fixtures.ts';
 
 // Pruebas de aceptación de DESARROLLO.md. Cada prueba arranca con una base limpia.
 // Cocina y Sala entran sin contraseña; el panel usa la suya.
@@ -28,20 +24,26 @@ async function api(path: string, init: { method?: string; body?: unknown; token?
   return { status: res.status, body: (await res.json()) as any };
 }
 
-beforeEach(async () => {
-  server?.close();
-  db = openDb(':memory:');
-  addExampleProducts(db);
+before(async () => {
+  db = await openTestDb();
   const { app } = createApp(db, { ownerCode: codes.dueno });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+beforeEach(async () => {
+  await resetDb(db);
+  await addExampleProducts(db);
   tokens = {} as typeof tokens;
   for (const role of Object.keys(codes) as (keyof typeof codes)[]) {
     tokens[role] = (await api('/api/session', { body: { role, code: codes[role] } })).body.token;
   }
 });
-after(() => server.close());
+after(async () => {
+  server.close();
+  await db.close();
+});
 
 const add = (
   area: 'cocina' | 'sala',
@@ -118,7 +120,7 @@ describe('confirmar', () => {
   test('sin confirmar, la fila sigue íntegra (al día siguiente)', async () => {
     const limon = await limonEnMudito();
     await add('cocina', { productId: limon }, 2);
-    db.exec("UPDATE contributions SET created_at = '2026-01-01T08:00:00.000Z'"); // "ayer"
+    await db.run("UPDATE contributions SET created_at = '2026-01-01T08:00:00.000Z'"); // "ayer"
     const [row] = await rowsOf('Mudito');
     assert.equal(row.quantity, 2);
   });
@@ -139,8 +141,15 @@ describe('confirmar', () => {
     const [row] = await rowsOf('Mudito');
     assert.equal((await confirm(row)).status, 201);
     assert.equal((await confirm(row)).status, 409);
-    const n = db.prepare('SELECT COUNT(*) AS n FROM purchases').get() as { n: number };
-    assert.equal(n.n, 1);
+    assert.deepEqual(await db.get('SELECT COUNT(*)::int AS n FROM purchases'), { n: 1 });
+  });
+
+  test('dos confirmaciones simultáneas de la misma fila: una gana y la otra es conflicto', async () => {
+    await add('cocina', { productId: 'prod-jamon' }, 1);
+    const [row] = await rowsOf('Mudito');
+    const results = await Promise.all([confirm(row), confirm(row)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+    assert.deepEqual(await db.get('SELECT COUNT(*)::int AS n FROM purchases'), { n: 1 });
   });
 
   test('si el total mostrado no coincide, se rechaza', async () => {
@@ -287,10 +296,10 @@ describe('empezar de cero', () => {
     const { purchase } = (await confirm(row)).body;
     await api(`/api/purchases/${purchase.id}/restore`, { token: tokens.dueno, body: {} });
 
-    const deleted = clearOrdersAndProducts(db);
+    const deleted = await clearOrdersAndProducts(db);
     assert.deepEqual(deleted, { detalleCompras: 1, compras: 1, pedidos: 2, productos: 5 });
-    const count = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
-    assert.equal(count('suppliers'), 3); // Mudito, Señora Tomasa y la Tienda por defecto
+    const count = async (t: string) => (await db.get<{ n: number }>(`SELECT COUNT(*)::int AS n FROM ${t}`))!.n;
+    assert.equal(await count('suppliers'), 3); // Mudito, Señora Tomasa y la Tienda por defecto
     assert.deepEqual(await pending(), { urgent: [], unassigned: [], suppliers: [] });
   });
 });
@@ -344,44 +353,13 @@ describe('urgente', () => {
 });
 
 describe('migración', () => {
-  test('una base creada por la v0.1 se actualiza sin perder pedidos', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'pedidos-'));
-    const path = join(dir, 'v1.db');
-    try {
-      // Esquema exacto de la v0.1 (sin user_version).
-      const old = new DatabaseSync(path);
-      old.exec(`
-        CREATE TABLE suppliers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, created_at TEXT NOT NULL);
-        CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_norm TEXT NOT NULL UNIQUE,
-          supplier_id TEXT REFERENCES suppliers(id), default_unit TEXT, created_at TEXT NOT NULL);
-        CREATE TABLE contributions (id TEXT PRIMARY KEY, area TEXT NOT NULL CHECK (area IN ('cocina', 'sala')),
-          product_id TEXT NOT NULL REFERENCES products(id), unit TEXT NOT NULL,
-          quantity_milli INTEGER NOT NULL CHECK (quantity_milli > 0), supplier_id TEXT REFERENCES suppliers(id),
-          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed')), created_at TEXT NOT NULL);
-        CREATE TABLE sessions (token TEXT PRIMARY KEY, role TEXT NOT NULL, created_at TEXT NOT NULL);
-        INSERT INTO products VALUES ('p1', 'Limón', 'limon', NULL, NULL, '2026-01-01');
-        INSERT INTO contributions (id, area, product_id, unit, quantity_milli, created_at)
-          VALUES ('c1', 'cocina', 'p1', 'kg', 2000, '2026-01-01');`);
-      old.close();
-
-      const migrated = openDb(path);
-      const v = migrated.prepare('PRAGMA user_version').get() as { user_version: number };
-      assert.equal(v.user_version, 4);
-      assert.ok(migrated.prepare("SELECT 1 FROM suppliers WHERE id = 'sup-default'").get());
-      const c = migrated
-        .prepare('SELECT quantity_milli, restored_from_item, urgent FROM contributions WHERE id = ?')
-        .get('c1') as any;
-      assert.equal(c.quantity_milli, 2000);
-      assert.equal(c.restored_from_item, null);
-      assert.equal(c.urgent, 0);
-      migrated.close();
-      openDb(path).close(); // abrir de nuevo no vuelve a migrar
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  test('migrar de nuevo no repite cambios ni pierde datos', async () => {
+    await add('cocina', { productId: 'prod-jamon' }, 1);
+    await migrate(db);
+    assert.deepEqual(await db.get('SELECT version FROM schema_version'), { version: SCHEMA_VERSION });
+    assert.equal((await rowsOf('Mudito')).length, 1);
   });
 });
-
 
 describe('Tienda por defecto y eliminar', () => {
   const del = (path: string, token = tokens.dueno) => api(path, { method: 'DELETE', token });

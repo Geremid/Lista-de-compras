@@ -1,0 +1,28 @@
+// Configuración de Cloudflare Workers. Guía paso a paso en DESPLIEGUE.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pedidos-restaurante",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // La web compilada (npm run build) la entrega Cloudflare directamente, sin pasar
+  // por el Worker. Solo /api/* llega al Worker. Rutas desconocidas → index.html.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // Ejecuta el Worker cerca de la base de Supabase, que es a quien más le habla.
+  "placement": { "mode": "smart" },
+
+  // Las variables se cargan en el panel de Cloudflare; desplegar no las borra.
+  "keep_vars": true,
+
+  // PGlite (la base local de la PC) no se incluye en el Worker.
+  "alias": { "@electric-sql/pglite": "./server/sin-pglite.ts" },
+
+  // Registros visibles en el panel de Cloudflare (Workers → Logs).
+  "observability": { "enabled": true }
+}

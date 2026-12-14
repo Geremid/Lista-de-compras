@@ -14,6 +14,7 @@ import { AREA_LABEL } from './areas.ts';
 import { ProductPicker, type Picked } from './ProductPicker.tsx';
 import { MyOrders } from './MyOrders.tsx';
 import { uuid } from './uuid.ts';
+import { useLive } from './live.ts';
 
 interface Draft {
   /** Identificador del envío: se conserva en cada reintento y cambia con cada pedido nuevo. */
@@ -44,7 +45,6 @@ export function WorkerScreen({ area, onLogout }: { area: Area; onLogout: () => v
   const [products, setProducts] = useState<Product[]>([]);
   const [units, setUnits] = useState<string[]>([]);
   const [mine, setMine] = useState<Contribution[] | null>(null);
-  const [online, setOnline] = useState(navigator.onLine);
 
   // Un envío que no se confirmó sobrevive a una recarga, con el mismo id.
   const [draft, setDraft] = useState<Draft>(() => {
@@ -88,27 +88,20 @@ export function WorkerScreen({ area, onLogout }: { area: Area; onLogout: () => v
   useEffect(() => {
     loadCatalog();
     loadMine();
-    const es = new EventSource(api.eventsUrl());
-    es.onopen = () => {
-      setOnline(true);
-      loadCatalog();
-      loadMine();
-    };
-    es.onerror = () => setOnline(false);
-    es.onmessage = (e) => {
-      const event = JSON.parse(e.data) as { type: string; area?: Area };
+  }, [loadCatalog, loadMine]);
+
+  const online = useLive(
+    (event) => {
       if (event.type === 'catalog.changed') loadCatalog();
       if (event.type === 'contribution.created' && event.area === area) loadMine();
       // El dueño confirmó o restauró: cambia el estado de "Últimos pedidos".
       if (event.type === 'contributions.changed') loadMine();
-    };
-    const offline = () => setOnline(false);
-    window.addEventListener('offline', offline);
-    return () => {
-      es.close();
-      window.removeEventListener('offline', offline);
-    };
-  }, [area, loadCatalog, loadMine]);
+    },
+    () => {
+      loadCatalog();
+      loadMine();
+    },
+  );
 
   useEffect(() => {
     if (!toast) return;

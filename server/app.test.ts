@@ -4,21 +4,26 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { createApp } from './app.ts';
-import { openDb } from './db.ts';
-import { addExampleProducts } from './test-fixtures.ts';
+import { openDb, type Db } from './db.ts';
+import { addExampleProducts, openTestDb, resetDb } from './test-fixtures.ts';
 
 let server: Server;
 let base: string;
-const db = openDb(':memory:');
-addExampleProducts(db);
+let db: Db;
 
 before(async () => {
+  db = await openTestDb();
+  await resetDb(db);
+  await addExampleProducts(db);
   const { app } = createApp(db, { ownerCode: '000' });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(() => server.close());
+after(async () => {
+  server.close();
+  await db.close();
+});
 
 async function api(path: string, init: { method?: string; body?: unknown; token?: string } = {}) {
   const res = await fetch(base + path, {
@@ -65,14 +70,11 @@ describe('accesos', () => {
 });
 
 describe('catálogo inicial', () => {
-  test('una base nueva empieza sin productos y solo con la Tienda por defecto', () => {
-    const fresh = openDb(':memory:');
-    const count = (t: string) => (fresh.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
-    assert.deepEqual(fresh.prepare('SELECT id, name FROM suppliers').all().map((r) => ({ ...r })), [
-      { id: 'sup-default', name: 'Tienda por defecto' },
-    ]);
-    assert.equal(count('products'), 0);
-    fresh.close();
+  test('una base nueva empieza sin productos y solo con la Tienda por defecto', async () => {
+    const fresh = await openDb();
+    assert.deepEqual(await fresh.all('SELECT id, name FROM suppliers'), [{ id: 'sup-default', name: 'Tienda por defecto' }]);
+    assert.deepEqual(await fresh.get('SELECT COUNT(*)::int AS n FROM products'), { n: 0 });
+    await fresh.close();
   });
 
   test('las unidades llegan con el catálogo', async () => {
@@ -104,8 +106,17 @@ describe('agregar aportes', () => {
     assert.equal(first.status, 201);
     assert.equal(retry.status, 200);
     assert.equal(retry.body.duplicate, true);
-    const n = db.prepare('SELECT COUNT(*) AS n FROM contributions WHERE id = ?').get(payload.id) as { n: number };
-    assert.equal(n.n, 1);
+    const n = await db.get<{ n: number }>('SELECT COUNT(*)::int AS n FROM contributions WHERE id = $1', [payload.id]);
+    assert.equal(n!.n, 1);
+  });
+
+  test('dos reintentos simultáneos del mismo envío guardan uno solo', async () => {
+    const token = await login('cocina');
+    const payload = { id: randomUUID(), productName: 'Pimienta', quantity: 1, unit: 'bolsa' };
+    const results = await Promise.all([1, 2, 3].map(() => api('/api/contributions', { token, body: payload })));
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 200, 201]);
+    const n = await db.get<{ n: number }>('SELECT COUNT(*)::int AS n FROM contributions WHERE id = $1', [payload.id]);
+    assert.equal(n!.n, 1);
   });
 
   test('el mismo id con otros datos es un conflicto', async () => {
