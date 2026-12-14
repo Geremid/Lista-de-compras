@@ -55,16 +55,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 `;
 
 /**
- * Lugares de compra confirmados en el PRD. Ids estables para que la carga sea repetible.
- * No se cargan productos: el catálogo se forma con lo que Cocina y Sala piden,
- * y el Panel de Compras asigna a cada producto nuevo su lugar de compra.
- */
-const SEED_SUPPLIERS = [
-  { id: 'sup-senora-tomasa', name: 'Señora Tomasa' },
-  { id: 'sup-mudito', name: 'Mudito' },
-];
-
-/**
  * Compra confirmada por el dueño. Guarda nombres y proveedor tal como estaban
  * al cerrarse, para que el historial no cambie si después se edita el catálogo.
  */
@@ -107,8 +97,9 @@ export function openDb(path: string): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
+  // La base empieza vacía: los productos los crean Cocina y Sala al pedir,
+  // y los lugares de compra los agrega el Panel de Compras en su Catálogo.
   migrate(db);
-  seed(db);
   return db;
 }
 
@@ -120,15 +111,6 @@ function migrate(db: Db): void {
       db.exec(sql);
       db.exec(`PRAGMA user_version = ${i + 1}`);
     });
-  });
-}
-
-/** Inserta los lugares de compra iniciales sin pisar cambios que el dueño haya hecho. */
-export function seed(db: Db): void {
-  const now = new Date().toISOString();
-  const insSup = db.prepare('INSERT OR IGNORE INTO suppliers (id, name, created_at) VALUES (?, ?, ?)');
-  transaction(db, () => {
-    for (const s of SEED_SUPPLIERS) insSup.run(s.id, s.name, now);
   });
 }
 

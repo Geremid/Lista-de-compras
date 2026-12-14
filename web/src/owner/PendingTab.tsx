@@ -143,6 +143,9 @@ function UnassignedRow({
         </span>
       </div>
       <Detail row={row} />
+      {suppliers.length === 0 ? (
+        <p className="msg msg--hint">Aún no hay lugares de compra. Agrega uno en la pestaña Catálogo para asignarlo.</p>
+      ) : (
       <div className="assign">
         <select
           className="input input--select"
@@ -170,6 +173,7 @@ function UnassignedRow({
           {busy ? 'Moviendo…' : 'Mover'}
         </button>
       </div>
+      )}
     </li>
   );
 }

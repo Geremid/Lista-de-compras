@@ -143,6 +143,7 @@ fieldset:disabled .chip { opacity: 0.6; }
 
 .msg { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 0.95rem; }
 .msg--error { background: var(--error-soft); color: var(--error); }
+.msg--hint { background: var(--warn-soft); color: var(--warn); font-size: 0.9rem; }
 
 .toast {
   position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom));
